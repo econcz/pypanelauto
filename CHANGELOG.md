@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] – 2026-12-02
+
+The first release: the Python implementation of `auto.arima()` and `ets()` of the R package forecast (9.0) and of `panelauto()` of the R package rpanelauto (1.2.0). The preparation of version 1.0.0 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant.
+
+### Added
+
+- `arima()`: a line-by-line port of R's `stats::arima()` — the Kalman-filter likelihood (`ARIMA_Like`), the conditional sum of squares (`ARIMA_CSS`), the initial covariance of Gardner, Harvey and Phillips (1980) (`getQ0`), the parameter transforms and the CSS-ML, ML and CSS fits with R's `maInvert()` — returning an `ArimaFit`.
+- `optim()`: the BFGS (`vmmin`) and Nelder–Mead (`nmmin`) minimizers of R's `optim()` with its central-difference gradient and `optimhess()`.
+- `auto_arima()`: the Hyndman–Khandakar algorithm of `auto.arima()` with its default arguments — `nsdiffs(test = "seas")` with a port of R's STL, `ndiffs(test = "kpss")`, the stepwise search in R's order of neighbors, the bulk search (`stepwise=False`), the CSS approximation with the ML refit, drift and mean terms, regression with ARIMA errors (`xreg`), and `trace` output as in R.
+- `forecast_arima()`: forecasts and prediction intervals as `forecast.Arima()`.
+- `ets()` and `forecast_ets()`: the exponential smoothing state space models of `ets()` — model space, `initstate()`, the Nelder–Mead estimation, admissibility, selection by AICc, AIC or BIC — and the analytical forecast variances of the model classes 1–3.
+- `panelauto()`, `as_data_frame()`, `summary()`, `panelauto_heterogeneity()` and `panelauto_forecast()`: the panel wrapper of rpanelauto 1.2.0 with calendar periods for dates at frequency 1, 4 and 12, `gaps`, `time_step`, `on_error`, `progress`, `reverse`, `preestimation`, `postestimation`, `keep_models` and `save`.
+- `ndiffs()`, `nsdiffs()`, `seasonal_strength()`, `is_constant()`.
+- `PanelAutoError`.
+- Tests against the results of R (forecast 9.0.2, rpanelauto 1.2.0) on 11 R datasets and the Grunfeld data.
+
+### Fixed
+
+- `ets()`: a perfect fit (sum of squared errors 0, criterion −Inf) is selected as in R, so a linear trend such as 1, …, 36 gets ETS(A,A,N) and forecasts 37, 38, …, not a level-only model.
+- `panelauto()`: groups that print alike (e.g. `1` and `"1"`) are kept apart; the second gets the label suffix `#2` instead of overwriting the first.
+

@@ -1,0 +1,48 @@
+[project]
+name = "pypanelauto"
+version = "1.0.0"
+description = "Automatic ARIMA and Exponential Smoothing Estimation in Time Series and Multidimensional Panels (auto.arima and ets of R's forecast)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+  { name = "The Economist", email = "29724411+econcz@users.noreply.github.com" }
+]
+keywords = [
+  "time-series",
+  "arima",
+  "exponential-smoothing",
+  "forecasting",
+  "panel-data"
+]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering :: Mathematics",
+  "Topic :: Scientific/Engineering :: Information Analysis"
+]
+dependencies = [
+  "numpy>=2.0",
+  "scipy>=1.13",
+  "pandas>=2.2",
+  "numba>=0.60"
+]
+
+[project.urls]
+Homepage = "https://github.com/econcz/pypanelauto"
+"Bug Tracker" = "https://github.com/econcz/pypanelauto/issues"
+Changelog = "https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md"
+
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["panelauto"]
+
+[tool.setuptools.data-files]
+"share/doc/pypanelauto" = ["CHANGELOG.md"]

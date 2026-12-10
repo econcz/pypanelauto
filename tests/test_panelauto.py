@@ -1,0 +1,150 @@
+import math
+import pathlib
+import warnings
+import numpy  as np
+import pandas as pd
+import pytest
+import panelauto as pa
+
+# reference results of R 4.5.3 with forecast 9.0.2 (auto.arima(), ets()) and
+# rpanelauto 1.2.0 on the R datasets and three firms of the Grunfeld data
+
+DATA = pathlib.Path(__file__).parent / "data"
+REF  = pd.read_csv(DATA / "ref.csv")
+
+
+def series(name):
+    return pd.read_csv(DATA / f"{name}.csv")["y"].to_numpy(dtype=float)
+
+
+def period(m):
+    return int(m) if m >= 1 else 1
+
+
+@pytest.mark.parametrize("row", REF.to_dict("records"), ids=REF["s"].tolist())
+def test_auto_arima_as_r(row):
+    fit = pa.auto_arima(series(row["s"]), m=period(row["m"]))
+    a   = fit.arma
+    assert "".join(str(a[i]) for i in (0, 5, 1, 2, 6, 3)) ==                  \
+           str(row["arima"]).zfill(6)
+    assert fit.constant == bool(row["drift"])
+    assert math.isclose(fit.aicc, row["aicc_a"], rel_tol=1e-7)
+
+
+@pytest.mark.parametrize("row", REF.to_dict("records"), ids=REF["s"].tolist())
+def test_ets_as_r(row):
+    fit = pa.ets(series(row["s"]), m=period(row["m"]))
+    assert fit.method == row["ets"]
+    assert math.isclose(fit.aicc, row["aicc_e"], rel_tol=1e-7)
+
+
+def test_arima_fixed_orders_as_r():
+    fit = pa.arima(series("air"), (2, 1, 1), (0, 1, 0), 12)
+    assert math.isclose(fit.loglik, -504.92394, abs_tol=1e-4)
+    np.testing.assert_allclose(fit.coef, [0.5960, 0.2143, -0.9819],
+                               atol=1e-4)
+
+
+def test_forecasts_as_r():
+    fc = pa.forecast_ets(pa.ets(series("air"), m=12), 3)
+    assert math.isclose(fc["mean"][2], 496.63004678, rel_tol=1e-6)
+    assert math.isclose(fc["upper"][2, 1], 551.68873897, rel_tol=1e-6)
+
+
+def test_panel_as_rpanelauto():
+    d   = pd.read_csv(DATA / "grunfeld3.csv")
+    fit = pa.panelauto(d, "invest", ["company", "year"])
+    tab = pa.as_data_frame(fit)
+    assert tab["constant"].tolist() == [True, False, False]
+    np.testing.assert_allclose(tab["loglik"], [-117.68239, -116.14031,
+                                               -91.469776], atol=1e-5)
+    fc = pa.panelauto_forecast(fit, 2)
+    np.testing.assert_allclose(fc["mean"], [1548.2316, 1609.7632, 459.3,
+                                            459.3, 189.6, 189.6], atol=1e-3)
+    np.testing.assert_allclose(fc["lower"][:2], [1309.6214, 1272.3174],
+                               atol=1e-3)
+    assert fc["time"].tolist()[:2] == [1955.0, 1956.0]
+    het = pa.panelauto_heterogeneity(fit)
+    assert het["order"].tolist() == ["p", "d", "q", "P", "D", "Q"]
+
+
+def test_panel_ets_and_reverse():
+    d   = pd.read_csv(DATA / "grunfeld3.csv")
+    ets = pa.panelauto(d, "invest", ["company", "year"], estimate=pa.ets)
+    tab = pa.as_data_frame(ets)
+    assert tab["error_type"].tolist() == ["M", "A", "A"]
+    np.testing.assert_allclose(tab["aicc"], [254.63175, 254.16978, 202.2],
+                               atol=1e-4)
+    het = pa.panelauto_heterogeneity(ets)
+    assert het["order"].tolist() == ["error_type", "trend", "damped",
+                                     "season"]
+    back = pa.panelauto_forecast(pa.panelauto(d, "invest",
+                                              ["company", "year"],
+                                              reverse=True), 2)
+    assert back["time"].isna().all()
+    np.testing.assert_allclose(back["mean"][:2], [256.0684, 194.5369],
+                               atol=1e-3)
+
+
+def test_on_error_warn_and_skip():
+    d = pd.read_csv(DATA / "grunfeld3.csv")
+    d.loc[d["company"] == 2, "invest"] = np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = pa.panelauto(d, "invest", ["company", "year"], on_error="warn")
+        assert res.models["variable=invest;company=2"]["error"] is not None
+        res = pa.panelauto(d, "invest", ["company", "year"], on_error="skip")
+        assert len(res.models) == 2
+    with pytest.raises(Exception):
+        pa.panelauto(d, "invest", ["company", "year"])
+
+
+def test_input_checks():
+    d = pd.read_csv(DATA / "grunfeld3.csv")
+    with pytest.raises(pa.PanelAutoError):
+        pa.panelauto(d, "nope", ["company", "year"])
+    with pytest.raises(pa.PanelAutoError):
+        pa.ets(series("air"), m=12, model="XYZ")
+    with pytest.raises(pa.PanelAutoError):
+        pa.auto_arima(series("air"), m=12, ic="hq")
+
+
+def test_monthly_dates_as_r():
+    # calendar months: no gap warning, forecasts as R (ts at frequency 12)
+    air = series("air")
+    m = pd.DataFrame({"id": np.repeat([1, 2], 48),
+                      "month": np.tile(pd.date_range("2001-01-01",
+                                                     periods=48, freq="MS"),
+                                       2),
+                      "y": np.r_[air[:48], air[48:96]]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        f = pa.panelauto(m, "y", ["id", "month"], frequency=12)
+    fc = pa.panelauto_forecast(f, 2)
+    assert list(fc["time"][:2]) == [pd.Timestamp("2005-01-01"),
+                                    pd.Timestamp("2005-02-01")]
+    np.testing.assert_allclose(fc["mean"], [199.7220, 206.0561, 312.0,
+                                            305.0], atol=1e-3)
+
+
+def test_groups_that_print_alike_are_kept_apart():
+    # the groups 1 and "1" print alike but are distinct
+    g = np.array([1] * 30 + ["1"] * 30, dtype=object)
+    t = np.arange(30.0)
+    d = pd.DataFrame({"g": g, "t": np.r_[t, t],
+                      "y": np.r_[t + np.sin(t), 5 * np.cos(t)]})
+    r = pa.panelauto(d, "y", ["g", "t"])
+    assert list(r.models) == ["variable=y;g=1", "variable=y;g=1#2"]
+    assert [type(m["group"]["g"]) for m in r.models.values()] == [int, str]
+
+
+def test_edge_cases_as_r():
+    # a negative Kalman gain gives NaN, not an infinite score (R: ldeaths)
+    y = pd.read_csv(DATA / "ldeaths.csv").iloc[:, -1].to_numpy(float)
+    f = pa.auto_arima(y, m=12, approximation=True)
+    assert pa.arima_string(f) == "ARIMA(3,0,0)(2,1,0)[12] with drift"
+    # a perfect fit has AICc -Inf and is selected, as in R
+    e = pa.ets(np.arange(1, 37.0))
+    assert e["method"] == "ETS(A,A,N)" and e["aicc"] == -math.inf
+    np.testing.assert_allclose(pa.forecast_ets(e, 12)["mean"],
+                               np.arange(37, 49.0))
