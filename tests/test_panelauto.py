@@ -187,3 +187,51 @@ def test_constant_differences_as_r():
     np.testing.assert_allclose([f["loglik"], f["aicc"], f["bic"]],
                                [-11.36280605, 26.05894544, 24.33505001],
                                atol=1e-6)
+
+
+NS = [10.2, 9.8, 10.5, 9.9, 10.1, 9.7, 10.4, 10.0, 9.6, 10.3, 9.9, 10.2, 9.8,
+      10.1, 10.4, 9.7, 10.0, 10.3, 9.9, 10.1]
+SE = [160.1, 129.7, 84.8, 120.1, 160.1, 124.9, 84.8, 116.9, 169.7, 140.9,
+      89.7, 123.3, 187.5, 144.1, 92.9, 120.1, 176.1, 147.3, 94.4, 132.9]
+
+
+def test_missing_values_in_seasonal_tests_as_r():
+    # na.interp() and the robust STL of R (forecast 9.0.2)
+    from panelauto.unitroot import na_interp, _stl
+    x = np.array(SE); x[[0, 19]] = np.nan
+    assert np.allclose(na_interp(x, 4)[[0, 19]],
+                       [160.817981583907, 124.820463831156], atol=1e-9)
+    s, t, w = _stl(np.array(SE), 4, robust=True)
+    assert np.allclose(s[:4], [40.5435717168755, 10.1974598172874,
+                               -41.1535843306477, -9.57311534966658])
+    assert np.allclose(w[:7], [0.999852927250893, 0.999722885547083, 0, 0,
+                               1, 0, 0.789925732673086])
+    ns7 = np.array(NS); ns7[6] = np.nan
+    se7 = np.array(SE); se7[6] = np.nan
+    assert abs(pa.seasonal_strength(ns7, 4) - 0.182926605868313) < 1e-10
+    assert abs(pa.seasonal_strength(se7, 4) - 0.989058896205654) < 1e-10
+    assert pa.nsdiffs(ns7, 4) == 0 and pa.nsdiffs(se7, 4) == 1
+    f = pa.auto_arima(ns7, m=4)
+    assert pa.arima_string(f) == "ARIMA(1,0,0) with non-zero mean"
+    assert abs(f["aicc"] - 1.6305270598387) < 1e-8
+    f = pa.auto_arima(se7, m=4)
+    assert f["arma"] == [0, 0, 1, 0, 4, 0, 1]
+    assert abs(f["aicc"] - 108.216904478677) < 1e-8
+
+
+def test_constant_series_forecast_and_period_as_r():
+    for allowmean in (False, True):
+        fc = pa.forecast_arima(pa.auto_arima(np.full(10, 5.0),
+                                             allowmean=allowmean), 2)
+        assert np.all(fc["mean"] == 5) and np.all(fc["lower"] == 5)          \
+            and np.all(fc["upper"] == 5)
+    f  = pa.auto_arima(np.tile([10, 20, 15, 25.0], 6), m=4)
+    fc = pa.forecast_arima(f, 2)
+    assert abs(f["sigma2"] - 6.74999325000675e-05) < 1e-15
+    assert np.allclose(fc["lower"][:, 1], [9.98389726075791,
+                                           19.9838972607579])
+    f  = pa.auto_arima(np.arange(1, 13.0) ** 2)
+    assert abs(f["sigma2"] - 4.00000289994008) < 1e-10
+    f  = pa.auto_arima(np.array(NS), m=4)
+    assert f["arma"] == [2, 0, 0, 0, 4, 0, 0]
+    assert abs(f["aicc"] + 0.428181995154707) < 1e-8

@@ -4,7 +4,8 @@ from .errors    import PanelAutoError
 from .arima     import arima, arima_string, ArimaFit
 from .autoarima import auto_arima, forecast_arima
 from .ets       import ets, forecast_ets, EtsFit
-from .unitroot  import ndiffs, nsdiffs, seasonal_strength, is_constant
+from .unitroot  import ndiffs, nsdiffs, seasonal_strength, is_constant, \
+                       na_interp
 from .panel     import panelauto, as_data_frame, summary,                   \
                        panelauto_heterogeneity, panelauto_forecast,           \
                        PanelAutoResult
@@ -23,6 +24,7 @@ __all__ = [
     "ndiffs",
     "nsdiffs",
     "seasonal_strength",
+    "na_interp",
     "is_constant",
     "panelauto",
     "as_data_frame",

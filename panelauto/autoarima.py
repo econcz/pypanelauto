@@ -242,6 +242,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
                          [f"xreg{i + 1}" for i in range(xreg.shape[1])]
     if approximation is None:
         approximation = len(x) > 150 or m > 12
+    freq = 1 if m < 1 else int(round(m))          # R's frequency(x)
     if is_constant(x):
         if allowmean:
             fit = arima(x, (0, 0, 0), fixed=np.array([np.nanmean(x)]))
@@ -249,7 +250,9 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
             fit = arima(x, (0, 0, 0), include_mean=False)
         _arima_criteria(fit)
         fit.update(x=orig_x, constant=True, xreg=None, m=1, ic_name=ic)
-        _finish(fit, x)
+        # forecast.Arima() repeats the first value of such a series
+        fit["constant_series"] = True
+        _finish(fit, x, freq)
         return fit
     m = 1 if not seasonal else m
     m = 1 if m < 1 else int(round(m))
@@ -338,7 +341,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
             fit["xreg"], fit["xreg_names"] = xreg, xreg_names
         _arima_criteria(fit)
         fit.update(x=orig_x, m=m, ic_name=ic)
-        _finish(fit, x)
+        _finish(fit, x, freq)
         return fit
     if m > 1:
         if max_P > 0:
@@ -480,7 +483,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
     if bestfit["ic"] == math.inf and method != "CSS":
         raise PanelAutoError("No suitable ARIMA model found")
     bestfit.update(x=orig_x, m=m, ic_name=ic)
-    _finish(bestfit, x)
+    _finish(bestfit, x, freq)
     if trace:
         print(f"\n Best model: {arima_string(bestfit, padding=True)}\n")
     return bestfit
@@ -497,13 +500,20 @@ def _arima_criteria(fit: ArimaFit) -> None:
     npar  = int(np.sum(fit["mask"])) + 1
     fit["aicc"] = fit["aic"] + 2 * npar * (_rdiv(nstar, nstar - npar - 1) - 1)
     fit["bic"]  = fit["aic"] + npar * (_rlog(nstar) - 2)
+    # Arima() adjusts the residual variance to be unbiased
+    fit["sigma2"] = _rdiv(float(np.nansum(res ** 2)), nstar - npar + 1)
 
 
-def _finish(fit: ArimaFit, x: np.ndarray) -> None:
+def _finish(fit: ArimaFit, x: np.ndarray, freq: int = 1) -> None:
     # fitted values: x - residuals (fitted.Arima() with h = 1)
     res = np.asarray(fit.get("residuals"), dtype=float)
     fit["fitted"] = x - res if res.size == x.size else None
     fit.pop("ic", None)
+    # stats::arima() takes the period of a non-seasonal model from the
+    # frequency of the series, as R's auto.arima() reports it
+    a = fit.get("arma")
+    if a is not None and a[2] == a[3] == a[6] == 0:
+        fit["arma"] = list(a[:4]) + [freq] + list(a[5:])
 
 
 def forecast_arima(fit: dict, h: int = 10, level=(80, 95),
@@ -538,6 +548,12 @@ def forecast_arima(fit: dict, h: int = 10, level=(80, 95),
     fc, var = kalman_forecast(h, fit["model"])
     mean = fc + xm
     se   = np.sqrt(var * fit["sigma2"])
+    if fit.get("constant_series"):
+        # forecast.Arima(): the first value of a constant series, without
+        # uncertainty
+        x0   = np.asarray(fit["x"], dtype=float).ravel()[0]
+        mean = np.full(h, x0)
+        se   = np.zeros(h)
     level = np.atleast_1d(np.asarray(level, dtype=float))
     z     = stats.norm.ppf(0.5 + level / 200)
     lower = mean[:, None] - np.outer(se, z)

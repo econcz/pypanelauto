@@ -90,11 +90,13 @@ def ndiffs(x, alpha: float = 0.05, max_d: int = 2) -> int:
 
 
 # --------------------------------------------------------------------------
-# STL (stl.f of R, without robustness weights)
+# STL (stl.f of R, with robustness weights)
 # --------------------------------------------------------------------------
 @njit(cache=True)
-def _stlest(y, n, length, ideg, xs, nleft, nright, w):
-    # loess estimate at xs from y[nleft..nright] (1-based indices)
+def _stlest(y, n, length, ideg, xs, nleft, nright, w, userw, rw):
+    # loess estimate at xs from y[nleft..nright] (1-based indices); with
+    # userw, the neighborhood weights are multiplied by the robustness
+    # weights rw
     rng = n - 1.0
     h   = max(xs - nleft, nright - xs)
     if length > n:
@@ -110,6 +112,8 @@ def _stlest(y, n, length, ideg, xs, nleft, nright, w):
                 w[j - 1] = 1.0
             else:
                 w[j - 1] = (1.0 - (r / h) ** 3) ** 3
+            if userw:
+                w[j - 1] *= rw[j - 1]
             a += w[j - 1]
     if a <= 0.0:
         return np.nan, False
@@ -134,7 +138,7 @@ def _stlest(y, n, length, ideg, xs, nleft, nright, w):
 
 
 @njit(cache=True)
-def _stless(y, n, length, ideg, njump):
+def _stless(y, n, length, ideg, njump, userw, rw):
     ys  = np.zeros(n)
     res = np.zeros(n)
     if n < 2:
@@ -147,7 +151,8 @@ def _stless(y, n, length, ideg, njump):
         nleft  = 1
         nright = n
         for i in range(1, n + 1, newnj):
-            v, ok = _stlest(y, n, length, ideg, i, nleft, nright, res)
+            v, ok = _stlest(y, n, length, ideg, i, nleft, nright, res,
+                            userw, rw)
             ys[i - 1] = v if ok else y[i - 1]
     elif newnj == 1:
         nsh    = (length + 1) // 2
@@ -157,7 +162,8 @@ def _stless(y, n, length, ideg, njump):
             if i > nsh and nright != n:
                 nleft  += 1
                 nright += 1
-            v, ok = _stlest(y, n, length, ideg, i, nleft, nright, res)
+            v, ok = _stlest(y, n, length, ideg, i, nleft, nright, res,
+                            userw, rw)
             ys[i - 1] = v if ok else y[i - 1]
     else:
         nsh = (length + 1) // 2
@@ -171,7 +177,8 @@ def _stless(y, n, length, ideg, njump):
             else:
                 nleft  = i - nsh + 1
                 nright = length + i - nsh
-            v, ok = _stlest(y, n, length, ideg, i, nleft, nright, res)
+            v, ok = _stlest(y, n, length, ideg, i, nleft, nright, res,
+                            userw, rw)
             ys[i - 1] = v if ok else y[i - 1]
     if newnj != 1:
         for i in range(1, n - newnj + 1, newnj):
@@ -180,7 +187,8 @@ def _stless(y, n, length, ideg, njump):
                 ys[j - 1] = ys[i - 1] + delta * (j - i)
         k = ((n - 1) // newnj) * newnj + 1
         if k != n:
-            v, ok = _stlest(y, n, length, ideg, n, nleft, nright, res)
+            v, ok = _stlest(y, n, length, ideg, n, nleft, nright, res,
+                            userw, rw)
             ys[n - 1] = v if ok else y[n - 1]
             if k != n - 1:
                 delta = (ys[n - 1] - ys[k - 1]) / (n - k)
@@ -190,21 +198,26 @@ def _stless(y, n, length, ideg, njump):
 
 
 @njit(cache=True)
-def _stlss(y, n, np_, ns, isdeg, nsjump):
+def _stlss(y, n, np_, ns, isdeg, nsjump, userw, rw):
     season = np.zeros(n + 2 * np_)
     for j in range(1, np_ + 1):
         k     = (n - j) // np_ + 1
         work1 = np.empty(k)
+        work3 = np.ones(k)
         for i in range(1, k + 1):
             work1[i - 1] = y[(i - 1) * np_ + j - 1]
+            if userw:
+                work3[i - 1] = rw[(i - 1) * np_ + j - 1]
         work2 = np.zeros(k + 2)
-        work2[1:k + 1] = _stless(work1, k, ns, isdeg, nsjump)
+        work2[1:k + 1] = _stless(work1, k, ns, isdeg, nsjump, userw, work3)
         work4  = np.zeros(k)
         nright = min(ns, k)
-        v, ok  = _stlest(work1, k, ns, isdeg, 0, 1, nright, work4)
+        v, ok  = _stlest(work1, k, ns, isdeg, 0, 1, nright, work4,
+                         userw, work3)
         work2[0] = v if ok else work2[1]
         nleft  = max(1, k - ns + 1)
-        v, ok  = _stlest(work1, k, ns, isdeg, k + 1, nleft, k, work4)
+        v, ok  = _stlest(work1, k, ns, isdeg, k + 1, nleft, k, work4,
+                         userw, work3)
         work2[k + 1] = v if ok else work2[k]
         for mm in range(1, k + 3):
             season[(mm - 1) * np_ + j - 1] = work2[mm - 1]
@@ -228,11 +241,107 @@ def _nextodd(x: float) -> int:
     return int(y if y % 2 else y + 1)
 
 
-def seasonal_strength(y, m: int) -> float:
+def _psort(a0, ind):
+    # R's psort() of stl.f (partial sorting, Singleton's algorithm), kept
+    # exactly, as R's robustness weights depend on it
+    n  = len(a0)
+    ni = len(ind)
+    a  = [0.0] + list(a0)
+    ind = [0] + list(ind)
+    if n < 2 or ni == 0:
+        return a[1:]
+    il = [0] * 17; iu = [0] * 17; indl = [0] * 17; indu = [0] * 17
+    jl, ju = 1, ni
+    indl[1], indu[1] = 1, ni
+    i, j, m = 1, n, 1
+    k = l = 0
+    t = 0.0
+    lab = 161
+    while True:
+        if lab == 161:
+            lab = 10 if i < j else 166
+        elif lab == 166:
+            m -= 1
+            if m == 0:
+                return a[1:]
+            i, j, jl, ju = il[m], iu[m], indl[m], indu[m]
+            lab = 173 if jl <= ju else 166
+        elif lab == 173:
+            lab = 10 if j - i > 10 else 174
+        elif lab == 10:
+            k = i
+            ij = (i + j) // 2
+            t = a[ij]
+            if a[i] > t:
+                a[ij] = a[i]; a[i] = t; t = a[ij]
+            l = j
+            if a[j] < t:
+                a[ij] = a[j]; a[j] = t; t = a[ij]
+                if a[i] > t:
+                    a[ij] = a[i]; a[i] = t; t = a[ij]
+            while True:
+                l -= 1
+                if a[l] <= t:
+                    tt = a[l]
+                    while True:
+                        k += 1
+                        if a[k] >= t:
+                            break
+                    if k > l:
+                        break
+                    a[l] = a[k]; a[k] = tt
+            indl[m] = jl; indu[m] = ju
+            p = m
+            m += 1
+            lab = 173
+            if l - i <= j - k:
+                il[p] = k; iu[p] = j; j = l
+                while True:
+                    if jl > ju:
+                        lab = 166; break
+                    if ind[ju] > j:
+                        ju -= 1
+                    else:
+                        break
+                if lab != 166:
+                    indl[p] = ju + 1
+            else:
+                il[p] = i; iu[p] = l; i = k
+                while True:
+                    if jl > ju:
+                        lab = 166; break
+                    if ind[jl] < i:
+                        jl += 1
+                    else:
+                        break
+                if lab != 166:
+                    indu[p] = jl - 1
+        elif lab == 174:
+            if i != 1:
+                i -= 1
+                while True:
+                    i += 1
+                    if i == j:
+                        break
+                    t = a[i + 1]
+                    if a[i] > t:
+                        k = i
+                        while True:
+                            a[k + 1] = a[k]
+                            k -= 1
+                            if t >= a[k]:
+                                break
+                        a[k + 1] = t
+                lab = 166
+            else:
+                lab = 161
+
+
+def _stl(y, m: int, robust: bool = False):
     """
-    forecast's seas.heuristic(): the seasonal strength max(0, min(1,
-    1 - var(R) / var(R + S))) of mstl(), i.e. stl(s.window = 11) for one
-    seasonal period `m`.
+    R's stl(ts(y, frequency = m), s.window = 11[, robust = TRUE]): the
+    seasonal and trend components and the robustness weights (inner = 2 and
+    outer = 0, or inner = 1 and outer = 15 with `robust`).
     """
     y  = np.asarray(y, dtype=float)
     n  = y.size
@@ -243,18 +352,104 @@ def seasonal_strength(y, m: int) -> float:
     nt += 0 if nt % 2 else 1
     nl = max(3, nl)
     nl += 0 if nl % 2 else 1
+    ni, no = (1, 15) if robust else (2, 0)
     trend  = np.zeros(n)
     season = np.zeros(n)
-    for _ in range(2):
-        w1 = y - trend
-        w2 = _stlss(w1, n, m, ns, 0, math.ceil(ns / 10))
-        w3 = _stlma(_stlma(_stlma(w2, n + 2 * m, m), n + m + 1, m), n + 2, 3)
-        w1 = _stless(w3, n, nl, 1, math.ceil(nl / 10))
-        season = w2[m:m + n] - w1
-        trend  = _stless(y - season, n, nt, 1, math.ceil(nt / 10))
-    rem = y - season - trend
+    rw     = np.ones(n)
+    userw  = False
+    k      = 0
+    while True:
+        for _ in range(ni):
+            w1 = y - trend
+            w2 = _stlss(w1, n, m, ns, 0, math.ceil(ns / 10), userw, rw)
+            w3 = _stlma(_stlma(_stlma(w2, n + 2 * m, m), n + m + 1, m),
+                        n + 2, 3)
+            w1 = _stless(w3, n, nl, 1, math.ceil(nl / 10), False, rw)
+            season = w2[m:m + n] - w1
+            trend  = _stless(y - season, n, nt, 1, math.ceil(nt / 10),
+                             userw, rw)
+        k += 1
+        if k > no:
+            break
+        # stlrwt(): bisquare weights of the residuals scaled by 6 MAD, with
+        # the "median" of R's partial sort psort(), which leaves short
+        # segments at the start unsorted
+        r    = np.abs(y - trend - season)
+        mid1 = n // 2 + 1
+        mid2 = n - mid1 + 1
+        rs   = _psort(r, [mid1, mid2])
+        cmad = 3.0 * (rs[mid1 - 1] + rs[mid2 - 1])
+        c9   = 0.999 * cmad
+        c1   = 0.001 * cmad
+        rw   = np.where(r <= c1, 1.0,
+                        np.where(r <= c9, (1.0 - (r / cmad) ** 2) ** 2, 0.0))
+        userw = True
+    if no <= 0:
+        rw = np.ones(n)
+    return season, trend, rw
+
+
+def na_interp(x, m: int = 1) -> np.ndarray:
+    """
+    forecast's na.interp(): linear interpolation of missing values for
+    non-seasonal or short series; otherwise a regression on Fourier terms
+    and a polynomial trend, a robust STL decomposition, and linear
+    interpolation of the seasonally adjusted series plus the seasonal
+    component.
+    """
+    x     = np.asarray(x, dtype=float).copy()
+    missg = np.isnan(x)
+    if not missg.any():
+        return x
+    orig  = x.copy()
+    n     = x.size
+    tt    = np.arange(1, n + 1, dtype=float)
+    idx   = tt[~missg]
+    lo, hi = np.nanmin(x), np.nanmax(x)
+    rng   = hi - lo
+    linear = m <= 1 or int((~missg).sum()) <= 2 * m
+    if linear:
+        return np.interp(tt, idx, x[~missg])
+    # lm(x ~ fourier(x, K) + poly(tt, degree)); the predictions do not
+    # depend on the basis of the polynomial
+    K    = min(m // 2, 5)
+    cols = [np.ones(n)]
+    for k in range(1, K + 1):
+        p = k / m
+        if (2 * p) % 1 != 0:
+            cols.append(np.sin(2 * np.pi * p * tt))
+        cols.append(np.cos(2 * np.pi * p * tt))
+    deg = min(max(n // 10, 1), 6)
+    z   = (tt - tt.mean()) / tt.std()
+    for d in range(1, deg + 1):
+        cols.append(z ** d)
+    X     = np.column_stack(cols)
+    beta  = np.linalg.lstsq(X[~missg], x[~missg], rcond=None)[0]
+    x[missg] = (X @ beta)[missg]
+    season, _, _ = _stl(x, m, robust=True)
+    sa    = x - season
+    sa    = np.interp(tt, idx, sa[~missg])
+    x[missg] = sa[missg] + season[missg]
+    if x.max() > hi + 0.5 * rng or x.min() < lo - 0.5 * rng:
+        return np.interp(tt, idx, orig[~missg])
+    return x
+
+
+def seasonal_strength(y, m: int) -> float:
+    """
+    forecast's seas.heuristic(): the seasonal strength max(0, min(1,
+    1 - var(R) / var(R + S))) of mstl(), i.e. stl(s.window = 11) for one
+    seasonal period `m`; missing values are interpolated by na.interp()
+    and left out of the variances, as in R.
+    """
+    y     = np.asarray(y, dtype=float)
+    missg = np.isnan(y)
+    x     = na_interp(y, m) if missg.any() else y
+    season, trend, _ = _stl(x, m)
+    rem = (x - season - trend)[~missg]
+    s   = season[~missg]
     return max(0.0, min(1.0, 1 - np.var(rem, ddof=1) /
-                        np.var(rem + season, ddof=1)))
+                        np.var(rem + s, ddof=1)))
 
 
 def nsdiffs(x, m: int, max_D: int = 1) -> int:

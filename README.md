@@ -769,10 +769,11 @@ horizon (1–30) of the average multistep mean squared error `amse`.
 ndiffs(x, alpha=0.05, max_d=2) -> int
 nsdiffs(x, m, max_D=1) -> int
 seasonal_strength(y, m) -> float
+na_interp(x, m=1) -> numpy.ndarray
 is_constant(x) -> bool
 ```
 
-`ndiffs()` and `nsdiffs()` are forecast's functions with `test = "kpss"` and `test = "seas"`; `seasonal_strength()` is `seas.heuristic()`; `is_constant()` is forecast's `is.constant()` (a mean relative difference of at most 1.5·10⁻⁸).
+`ndiffs()` and `nsdiffs()` are forecast's functions with `test = "kpss"` and `test = "seas"`; `seasonal_strength()` is `seas.heuristic()`, which first fills missing values with `na_interp()`, forecast's `na.interp()` (linear interpolation, or a robust STL decomposition for seasonal series); `is_constant()` is forecast's `is.constant()` (a mean relative difference of at most 1.5·10⁻⁸).
 
 ### Panels: `panelauto()`
 
@@ -906,7 +907,7 @@ The first release:
 
 - `auto_arima()`, `arima()`, `forecast_arima()`: R's `auto.arima()`, `stats::arima()` and `forecast.Arima()`, with R's Kalman filter, CSS, parameter transforms and `optim()` minimizers.
 - `ets()`, `forecast_ets()`: R's `ets()` and `forecast.ets()`.
-- `ndiffs()`, `nsdiffs()`, `seasonal_strength()`, `is_constant()`.
+- `ndiffs()`, `nsdiffs()`, `seasonal_strength()`, `na_interp()`, `is_constant()`.
 - `panelauto()`, `as_data_frame()`, `summary()`, `panelauto_heterogeneity()`, `panelauto_forecast()`: rpanelauto 1.2.0 in Python.
 
 See [CHANGELOG.md](https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md).
