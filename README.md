@@ -2,7 +2,7 @@
 
 **pypanelauto** brings the automatic time-series estimators of the R package [forecast](https://cran.r-project.org/package=forecast) to Python and applies them to every series of a multidimensional panel. `auto_arima()` is the Hyndman–Khandakar (2008) algorithm of `auto.arima()`, and `ets()` selects the best exponential smoothing state space model ETS(E,T,S) of Hyndman et al. (2002, 2008), as `ets()` does. Both are ported line by line from R, together with the routines they rest on: R's `stats::arima()` (the Kalman-filter likelihood of Gardner, Harvey and Phillips, 1980, and the conditional sum of squares), the BFGS and Nelder–Mead minimizers of R's `optim()`, the KPSS test and the STL decomposition. The selected models, criteria and forecasts are therefore those of R, not merely similar ones (see [Correspondence with R and Stata](#correspondence-with-r-and-stata)). `panelauto()` estimates every series of a panel and collects one table of the selected models, the dispersion of their orders or components across the panels, and forecasts or backcasts of all series. All calculations use numpy.float64 precision.
 
-Version 1.0.0 corresponds to the R package [rpanelauto](https://github.com/econcz/rpanelauto) 1.2.0 with forecast 9.0, to the Julia package [PanelAuto.jl](https://github.com/econcz/PanelAuto.jl) 1.0.0, and to the Stata commands `arimaauto` (option `r`), `etsauto`, `xtarimau` and `xtetsu`. Changes between versions are listed in [CHANGELOG.md](https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md).
+Version 1.0.0 corresponds to the R package [rpanelauto](https://github.com/econcz/rpanelauto) 1.2.0 with forecast 9.0, to the Julia package [PanelAuto.jl](https://github.com/econcz/PanelAuto.jl) 1.0.0, and to the Stata commands `arimaauto` (option `r`), `etsauto`, [`xtarimau`](https://github.com/econcz/stata-xtarimau) and [`xtetsu`](https://github.com/econcz/stata-xtetsu). To reverse time series and estimate models on the reversed data, see [pypanelrev](https://github.com/econcz/pypanelrev) (R: [rpanelrev](https://github.com/econcz/rpanelrev), Julia: [PanelRev.jl](https://github.com/econcz/PanelRev.jl), Stata: [`xtrevu`](https://github.com/econcz/stata-xtrevu)). Changes between versions are listed in [CHANGELOG.md](https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md).
 
 ## Contents
 
@@ -24,7 +24,8 @@ Version 1.0.0 corresponds to the R package [rpanelauto](https://github.com/econc
   [13. Regression with ARIMA Errors](#13-regression-with-arima-errors-xreg),
   [14. Gaps](#14-gaps-in-the-time-dimension-gaps),
   [15. Summaries Only](#15-summaries-only-keep_modelsfalse),
-  [16. Fitted Values and All ETS Models](#16-fitted-values-residuals-and-all-ets-models)
+  [16. Fitted Values and All ETS Models](#16-fitted-values-residuals-and-all-ets-models),
+  [17. The Examples of Stata's xtarimau and xtetsu](#17-the-examples-of-statas-xtarimau-and-xtetsu)
 - [User Reference](#user-reference): [`auto_arima()`](#automatic-arima-auto_arima), [`arima()`](#fixed-orders-arima), [forecasts](#forecasts-forecast_arima-and-forecast_ets), [`ets()`](#exponential-smoothing-ets), [tests](#differencing-tests), [`panelauto()`](#panels-panelauto-1), [results](#results-of-panelauto), [`optim()`](#rs-optim-optim)
 - [Warnings and Troubleshooting](#warnings-and-troubleshooting)
 - [Correspondence with R and Stata](#correspondence-with-r-and-stata)
@@ -136,7 +137,7 @@ The states are updated by α, β, γ and damped by φ (Hyndman et al., 2008, Tab
 
 ## Examples
 
-The examples use the R datasets AirPassengers (`air`, monthly, 1949–1960) and three firms of the Grunfeld investment data (`company`, `year` 1935–1954, `invest`), shipped as CSV files in `tests/data`.
+The examples use the R datasets AirPassengers (`air`, monthly, 1949–1960) and the Grunfeld investment data (`grunfeld.csv`: ten firms, `company`, `year` 1935–1954, `invest`, `mvalue`, `kstock`; `grunfeld3.csv`: the first three firms and `invest`), shipped as CSV files in `tests/data`.
 
 ### 1. Quick Example: `auto_arima()`
 
@@ -431,6 +432,157 @@ ETS(M,Ad,M) 1261.244774
 ```
 
 The residuals of a multiplicative-error model are relative errors (y − ŷ)/ŷ, as in R.
+
+### 17. The Examples of Stata's `xtarimau` and `xtetsu`
+
+The R-compatible examples of the Stata help files of [`xtarimau`](https://github.com/econcz/stata-xtarimau) (Examples 6 and 7) and [`xtetsu`](https://github.com/econcz/stata-xtetsu) (Examples 5 and 6) use all ten firms of the Grunfeld data (`tests/data/grunfeld.csv`). The Stata command is shown in the comment above each call.
+
+```python
+d  = pd.read_csv("tests/data/grunfeld.csv")
+d3 = d[d["company"] <= 3]
+arima_cols = ["company", "p", "d", "q", "constant", "aicc"]
+
+# xtarimau invest if company <= 3, r forecast(2) heterogeneity
+r = pa.panelauto(d3, "invest", ["company", "year"])
+pa.as_data_frame(r)[arima_cols]
+pa.panelauto_forecast(r, 2)
+```
+
+```text
+ company  p  d  q  constant       aicc
+       1  0  1  0      True 240.114778
+       2  0  1  0     False 234.515913
+       3  0  1  0     False 185.174845
+variable  company  step   time        mean       lower       upper
+  invest        1     1 1955.0 1548.231578 1309.621382 1786.841775
+  invest        1     2 1956.0 1609.763157 1272.317381 1947.208932
+  invest        2     1 1955.0  459.299990  245.158810  673.441170
+  invest        2     2 1956.0  459.299990  156.458629  762.141351
+  invest        3     1 1955.0  189.600010  131.149155  248.050865
+  invest        3     2 1956.0  189.600010  106.938019  272.262001
+```
+
+```python
+# xtarimau invest if company <= 3, r reverse forecast(1)
+b = pa.panelauto(d3, "invest", ["company", "year"], reverse=True)
+pa.panelauto_forecast(b, 1)          # backcasts of 1934
+```
+
+```text
+variable  company  step  time       mean      lower      upper
+  invest        1     1   NaN 256.068432  17.457193 494.679670
+  invest        2     1   NaN 209.899990  -4.241269 424.041249
+  invest        3     1   NaN  33.099998 -25.350917  91.550913
+```
+
+```python
+# xtarimau invest, r heterogeneity
+pa.panelauto_heterogeneity(pa.panelauto(d, "invest", ["company", "year"]))
+```
+
+```text
+variable order  series  distinct  mode  modal_share  mean       sd
+  invest     p      10         1   0.0          1.0   0.0 0.000000
+  invest     d      10         2   1.0          0.9   1.1 0.316228
+  invest     q      10         2   0.0          0.9   0.1 0.316228
+  invest     P      10         1   0.0          1.0   0.0 0.000000
+  invest     D      10         1   0.0          1.0   0.0 0.000000
+  invest     Q      10         1   0.0          1.0   0.0 0.000000
+```
+
+```python
+# xtarimau mvalue, r ic(bic)
+m = pa.panelauto(d, "mvalue", ["company", "year"], ic="bic")
+pa.as_data_frame(m)[["company", "p", "d", "q", "constant", "bic"]]
+
+# xtarimau invest, r nostepwise approximation(false)
+x = pa.panelauto(d, "invest", ["company", "year"], stepwise=False,
+                 approximation=False)
+pa.as_data_frame(x)[arima_cols]
+```
+
+```text
+ company  p  d  q  constant        bic
+       1  0  0  0      True 334.009798
+       2  0  0  0      True 290.019225
+       3  0  0  1      True 300.180924
+       4  0  0  0      True 264.879649
+       5  0  1  0     False 188.793324
+       6  0  2  1     False 202.245392
+       7  0  0  1      True 192.001878
+       8  0  1  0     False 246.049014
+       9  1  0  0      True 229.207207
+      10  0  0  1      True 149.992345
+ company  p  d  q  constant       aicc
+       1  0  1  0      True 240.114778
+       2  3  1  0     False 233.526972
+       3  0  1  0     False 185.174845
+       4  0  1  0     False 174.121517
+       5  0  1  1     False 154.461711
+       6  0  2  1     False 135.656044
+       7  0  1  0     False 150.758850
+       8  3  1  0      True 149.741728
+       9  0  1  0     False 144.869327
+      10  2  1  0     False  53.476429
+```
+
+```python
+ets_cols = ["company", "error_type", "trend", "damped", "season"]
+
+# xtetsu invest, heterogeneity
+pa.panelauto_heterogeneity(pa.panelauto(d, "invest", ["company", "year"],
+                                        estimate=pa.ets))
+
+# xtetsu invest if company <= 3, forecast(2) heterogeneity
+e = pa.panelauto(d3, "invest", ["company", "year"], estimate=pa.ets)
+pa.as_data_frame(e)[ets_cols + ["aicc"]]
+pa.panelauto_forecast(e, 2)
+
+# xtetsu invest if company <= 3, reverse forecast(1)
+pa.panelauto_forecast(pa.panelauto(d3, "invest", ["company", "year"],
+                                   estimate=pa.ets, reverse=True), 1)
+
+# xtetsu mvalue, ic(bic) model(ZZN)
+em = pa.panelauto(d, "mvalue", ["company", "year"], estimate=pa.ets,
+                  ic="bic", model="ZZN")
+pa.as_data_frame(em)[ets_cols + ["bic"]]
+```
+
+```text
+variable      order  series  distinct  mode  modal_share  mean       sd
+  invest error_type      10         2   2.0          0.6   1.6 0.516398
+  invest      trend      10         2   0.0          0.7   0.3 0.483046
+  invest     damped      10         1   0.0          1.0   0.0 0.000000
+  invest     season      10         1   0.0          1.0   0.0 0.000000
+ company error_type trend  damped season       aicc
+       1          M     N   False      N 254.631747
+       2          A     N   False      N 254.169780
+       3          A     N   False      N 202.200004
+variable  company  step   time       mean      lower       upper
+  invest        1     1 1955.0 1486.68174 836.904170 2136.459309
+  invest        1     2 1956.0 1486.68174 556.451372 2416.912107
+  invest        2     1 1955.0  535.82419 315.635532  756.012849
+  invest        2     2 1956.0  535.82419 297.583940  774.064441
+  invest        3     1 1955.0  189.59900 129.545231  249.652769
+  invest        3     2 1956.0  189.59900 104.674392  274.523608
+variable  company  step  time       mean      lower      upper
+  invest        1     1   NaN 322.420088 187.104950 457.735226
+  invest        2     1   NaN 209.914544 -10.096285 429.925373
+  invest        3     1   NaN  33.101189 -26.952727  93.155106
+ company error_type trend  damped season        bic
+       1          A     N   False      N 340.164633
+       2          A     N   False      N 296.174063
+       3          A     N   False      N 307.391232
+       4          M     N   False      N 271.034048
+       5          M     N   False      N 205.575358
+       6          M     A   False      N 225.708018
+       7          M     N   False      N 196.302524
+       8          A     N   False      N 267.018607
+       9          A     N   False      N 233.828850
+      10          A     N   False      N 156.961541
+```
+
+Keyword arguments that `panelauto()` does not use (here `ic`, `stepwise`, `approximation` and `model`) are passed to the estimator, as Stata passes the options of `arimaauto` and `etsauto`. Stata's `if` and `in` correspond to subsetting the data frame. The default mode of Stata's `arimaauto` (without `r`), with its HEGY, DF-GLS and KPSS tests, has no counterpart in Python.
 
 ## User Reference
 

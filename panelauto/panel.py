@@ -127,6 +127,44 @@ def panelauto(data: pd.DataFrame, vars, dimensions, estimate=None,
     Returns
     -------
     PanelAutoResult
+
+    Examples
+    --------
+    Examples 6 and 7 of Stata's xtarimau and Example 6 of xtetsu, on the
+    Grunfeld data (``tests/data/grunfeld.csv`` of the repository):
+
+    >>> import pandas as pd
+    >>> import panelauto as pa
+    >>> d = pd.read_csv("tests/data/grunfeld.csv")
+    >>> d3 = d[d["company"] <= 3]
+
+    xtarimau invest if company <= 3, r forecast(2) heterogeneity:
+
+    >>> r = pa.panelauto(d3, "invest", ["company", "year"])
+    >>> pa.as_data_frame(r)["aicc"].round(3).tolist()
+    [240.115, 234.516, 185.175]
+    >>> f = pa.panelauto_forecast(r, 2)
+    >>> f.loc[0, ["mean", "lower", "upper"]].astype(float).round(2).tolist()
+    [1548.23, 1309.62, 1786.84]
+    >>> het = pa.panelauto_heterogeneity(r)
+
+    xtarimau invest if company <= 3, r reverse forecast(1) (backcasts of
+    1934):
+
+    >>> b = pa.panelauto(d3, "invest", ["company", "year"], reverse=True)
+    >>> f = pa.panelauto_forecast(b, 1)
+    >>> f.loc[0, ["mean", "lower", "upper"]].astype(float).round(2).tolist()
+    [256.07, 17.46, 494.68]
+
+    xtarimau mvalue, r ic(bic): further arguments go to the estimator:
+
+    >>> m = pa.panelauto(d, "mvalue", ["company", "year"], ic="bic")
+
+    xtetsu invest if company <= 3, forecast(2):
+
+    >>> e = pa.panelauto(d3, "invest", ["company", "year"], estimate=pa.ets)
+    >>> pa.as_data_frame(e)["aicc"].round(3).tolist()
+    [254.632, 254.17, 202.2]
     """
     if not isinstance(data, pd.DataFrame) or len(data) == 0:
         raise PanelAutoError("'data' must be a non-empty data frame.")
