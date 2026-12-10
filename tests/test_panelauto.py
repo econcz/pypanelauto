@@ -235,3 +235,31 @@ def test_constant_series_forecast_and_period_as_r():
     f  = pa.auto_arima(np.array(NS), m=4)
     assert f["arma"] == [2, 0, 0, 0, 4, 0, 0]
     assert abs(f["aicc"] + 0.428181995154707) < 1e-8
+
+
+def test_seasonal_test_guards_as_r():
+    # R: seas.heuristic() fails for length <= 2m (stl()) and na.interp()
+    # needs two observed values; nsdiffs() then uses no difference, and
+    # a NaN strength (a series of zeros) gives no difference either
+    x = [160.1, 129.7, 84.8, 120.1, 160.1, 124.9, 84.8, 116.9]
+    with pytest.raises(ValueError):
+        pa.seasonal_strength(x, 4)
+    with pytest.warns(RuntimeWarning):
+        assert pa.nsdiffs(x, 4) == 0
+    assert pa.nsdiffs(x + [169.7], 4) == 1
+    y = np.array([np.nan, 5.0] + [np.nan] * 8)
+    with pytest.raises(ValueError):
+        pa.na_interp(y, 4)
+    with pytest.warns(RuntimeWarning):
+        assert pa.nsdiffs(y, 4) == 0
+    z = np.zeros(16)
+    z[6] = np.nan
+    assert math.isnan(pa.seasonal_strength(z, 4))
+    assert pa.nsdiffs(z, 4) == 0
+    q = pd.date_range("2000-01-01", periods=16, freq="QS")
+    d = pd.DataFrame({"id": 1, "qtr": q[[i for i in range(16) if i != 6]],
+                      "y": 0.0})
+    r = pa.as_data_frame(pa.panelauto(d, "y", ["id", "qtr"], frequency=4,
+                                      gaps="fill"))
+    assert r[["p", "d", "q", "P", "D", "Q", "period"]].iloc[0].tolist() == \
+        [0, 0, 0, 0, 0, 0, 4]

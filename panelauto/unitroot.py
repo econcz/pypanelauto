@@ -1,4 +1,5 @@
 import math
+import warnings
 import numpy as np
 from numba import njit
 
@@ -381,8 +382,10 @@ def _stl(y, m: int, robust: bool = False):
         cmad = 3.0 * (rs[mid1 - 1] + rs[mid2 - 1])
         c9   = 0.999 * cmad
         c1   = 0.001 * cmad
-        rw   = np.where(r <= c1, 1.0,
-                        np.where(r <= c9, (1.0 - (r / cmad) ** 2) ** 2, 0.0))
+        with np.errstate(divide="ignore", invalid="ignore"):  # cmad = 0
+            rw = np.where(r <= c1, 1.0,
+                          np.where(r <= c9, (1.0 - (r / cmad) ** 2) ** 2,
+                                   0.0))
         userw = True
     if no <= 0:
         rw = np.ones(n)
@@ -401,6 +404,9 @@ def na_interp(x, m: int = 1) -> np.ndarray:
     missg = np.isnan(x)
     if not missg.any():
         return x
+    if int((~missg).sum()) < 2:
+        raise ValueError("need at least two non-missing values to "
+                         "interpolate")
     orig  = x.copy()
     n     = x.size
     tt    = np.arange(1, n + 1, dtype=float)
@@ -443,13 +449,31 @@ def seasonal_strength(y, m: int) -> float:
     and left out of the variances, as in R.
     """
     y     = np.asarray(y, dtype=float)
+    if m < 2 or y.size <= 2 * m:
+        # stl() of R
+        raise ValueError("series is not periodic or has less than two "
+                         "periods")
     missg = np.isnan(y)
     x     = na_interp(y, m) if missg.any() else y
     season, trend, _ = _stl(x, m)
     rem = (x - season - trend)[~missg]
     s   = season[~missg]
-    return max(0.0, min(1.0, 1 - np.var(rem, ddof=1) /
-                        np.var(rem + s, ddof=1)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = 1 - np.var(rem, ddof=1) / np.var(rem + s, ddof=1)
+    # as R's min() and max(), NaN is kept (e.g. a series of zeros)
+    return math.nan if math.isnan(v) else max(0.0, min(1.0, float(v)))
+
+
+def _seas_test(x, m: int, D: int) -> bool:
+    # runTests() of nsdiffs(): an error of the test gives no difference
+    try:
+        return bool(seasonal_strength(x, m) > 0.64)
+    except (ValueError, np.linalg.LinAlgError) as e:
+        warnings.warn(f"The seasonal unit root test encountered an error "
+                      f"when testing for seasonal difference {D + 1}: {e}; "
+                      f"{D} seasonal differences will be used.",
+                      RuntimeWarning, stacklevel=3)
+        return False
 
 
 def nsdiffs(x, m: int, max_D: int = 1) -> int:
@@ -465,14 +489,14 @@ def nsdiffs(x, m: int, max_D: int = 1) -> int:
         raise ValueError("Non seasonal data")
     if m >= x.size:
         return 0
-    dodiff = seasonal_strength(x, m) > 0.64
+    dodiff = _seas_test(x, m, D)
     while dodiff and D < max_D:
         D += 1
         x  = x[m:] - x[:-m]
         if is_constant(x):
             return D
         if x.size >= 2 * m and D < max_D:
-            dodiff = seasonal_strength(x, m) > 0.64
+            dodiff = _seas_test(x, m, D)
         else:
             dodiff = False
     return D
