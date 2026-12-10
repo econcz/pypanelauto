@@ -148,3 +148,42 @@ def test_edge_cases_as_r():
     assert e["method"] == "ETS(A,A,N)" and e["aicc"] == -math.inf
     np.testing.assert_allclose(pa.forecast_ets(e, 12)["mean"],
                                np.arange(37, 49.0))
+
+
+def test_constant_and_short_series_as_r():
+    # a constant or one-observation series is a perfect fit (R: loglik Inf,
+    # aic = aicc = bic = -Inf); two and three observations divide by zero in
+    # R's criteria, which gives Inf, not an error
+    for x in ([5.0] * 10, [5.0]):
+        f = pa.auto_arima(np.array(x))
+        assert pa.arima_string(f) == "ARIMA(0,0,0) with non-zero mean"
+        assert f["loglik"] == math.inf and f["sigma2"] == 0
+        assert f["aic"] == f["aicc"] == f["bic"] == -math.inf
+    f = pa.auto_arima(np.array([209.9, 355.3]))
+    np.testing.assert_allclose([f["loglik"], f["aicc"], f["bic"]],
+                               [-11.41056, 14.82112, 24.20741], atol=1e-5)
+    f = pa.auto_arima(np.array([209.9, 355.3, 469.9]))
+    assert f["aicc"] == math.inf
+    np.testing.assert_allclose(f["loglik"], -18.25822, atol=1e-5)
+    # a constant panel does not stop panelauto()
+    d = pd.DataFrame({"id": [1] * 10 + [2] * 10, "t": list(range(10)) * 2,
+                      "y": [1.0, 2.5, 1.8, 3.2, 2.9, 4.1, 3.7, 4.8, 4.3,
+                            5.5] + [5.0] * 10})
+    m = pa.as_data_frame(pa.panelauto(d, "y", ["id", "t"]))
+    assert m["p"].tolist() == [1, 0] and m["d"].tolist() == [1, 0]
+    np.testing.assert_allclose(m["aicc"].iloc[0], 5.351796, atol=1e-6)
+    assert m["loglik"].iloc[1] == math.inf and m["aicc"].iloc[1] == -math.inf
+
+
+def test_constant_differences_as_r():
+    # a constant difference: drift and AICc/BIC -Inf as forecast::Arima();
+    # NaN makes a series non-constant, as is.constant() in R
+    f = pa.auto_arima(np.arange(1, 11.0))
+    assert pa.arima_string(f) == "ARIMA(0,1,0) with drift"
+    assert f["aicc"] == f["bic"] == -math.inf
+    np.testing.assert_allclose(pa.forecast_arima(f, 2)["mean"], [11, 12])
+    f = pa.auto_arima(np.array([2, 4, np.nan, 8, 10, 12, 14.0]))
+    assert pa.arima_string(f) == "ARIMA(0,1,0)"
+    np.testing.assert_allclose([f["loglik"], f["aicc"], f["bic"]],
+                               [-11.36280605, 26.05894544, 24.33505001],
+                               atol=1e-6)

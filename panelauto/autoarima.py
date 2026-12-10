@@ -2,7 +2,7 @@ import math
 import warnings
 import numpy        as np
 import scipy.stats  as stats
-from .arima    import arima, arima_string, kalman_forecast, ArimaFit, _lm,  \
+from .arima    import arima, arima_string, kalman_forecast, ArimaFit, _lm, _rlog, _rdiv, \
                       _polyroot, _diff
 from .unitroot import is_constant, ndiffs, nsdiffs
 from .errors   import PanelAutoError
@@ -59,17 +59,17 @@ def myarima(x: np.ndarray, order=(0, 0, 0), seasonal=(0, 0, 0), m: int = 1,
     nstar = n - order[1] - seasonal[1] * m
     npar  = int(fit["mask"].sum()) + 1
     if method == "CSS":
-        fit["aic"] = offset + nstar * math.log(fit["sigma2"]) + 2 * npar
+        fit["aic"] = offset + nstar * _rlog(fit["sigma2"]) + 2 * npar
     if not math.isnan(fit["aic"]):
-        fit["bic"]  = fit["aic"] + npar * (math.log(nstar) - 2)
-        fit["aicc"] = fit["aic"] + 2 * npar * (npar + 1) /                    \
-                      (nstar - npar - 1)
+        fit["bic"]  = fit["aic"] + npar * (_rlog(nstar) - 2)
+        fit["aicc"] = fit["aic"] + _rdiv(2 * npar * (npar + 1),            \
+                                            nstar - npar - 1)
         fit["ic"]   = _ic_of(fit, ic)
     else:
         fit["aic"] = fit["bic"] = fit["aicc"] = fit["ic"] = math.inf
     # unbiased residual variance
-    fit["sigma2"] = float(np.nansum(fit["residuals"] ** 2)) /                 \
-                    (nstar - npar + 1)
+    fit["sigma2"] = _rdiv(float(np.nansum(fit["residuals"] ** 2)),          \
+                          nstar - npar + 1)
     minroot = 2.0
     if order[0] + seasonal[0] > 0:
         testvec = fit["model"]["phi"]
@@ -247,6 +247,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
             fit = arima(x, (0, 0, 0), fixed=np.array([np.nanmean(x)]))
         else:
             fit = arima(x, (0, 0, 0), include_mean=False)
+        _arima_criteria(fit)
         fit.update(x=orig_x, constant=True, xreg=None, m=1, ic_name=ic)
         _finish(fit, x)
         return fit
@@ -330,6 +331,12 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
             fit = arima(x, (0, d, 0), (0, D, 0) if D > 0 else (0, 0, 0), m,
                         xreg=xreg, xreg_names=xreg_names,
                         method=method or "CSS-ML")
+        if xreg is None and (D > 0 and d == 0 or D == 0 and d == 1):
+            fit["xreg"] = np.arange(1, len(x) + 1, dtype=float).reshape(-1, 1)
+            fit["xreg_names"] = ["drift"]
+        elif xreg is not None:
+            fit["xreg"], fit["xreg_names"] = xreg, xreg_names
+        _arima_criteria(fit)
         fit.update(x=orig_x, m=m, ic_name=ic)
         _finish(fit, x)
         return fit
@@ -477,6 +484,19 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
     if trace:
         print(f"\n Best model: {arima_string(bestfit, padding=True)}\n")
     return bestfit
+
+
+def _arima_criteria(fit: ArimaFit) -> None:
+    # the AICc and BIC of forecast::Arima(), which auto.arima() returns for a
+    # constant series or differences
+    res  = np.asarray(fit["residuals"], dtype=float)
+    ok   = np.nonzero(~np.isnan(res))[0]
+    n    = int(np.sum(~np.isnan(res[ok[0]:ok[-1] + 1]))) if ok.size else 0
+    arma = fit["arma"]
+    nstar = n - arma[5] - arma[6] * arma[4]
+    npar  = int(np.sum(fit["mask"])) + 1
+    fit["aicc"] = fit["aic"] + 2 * npar * (_rdiv(nstar, nstar - npar - 1) - 1)
+    fit["bic"]  = fit["aic"] + npar * (_rlog(nstar) - 2)
 
 
 def _finish(fit: ArimaFit, x: np.ndarray) -> None:

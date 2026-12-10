@@ -15,7 +15,11 @@ def is_constant(x) -> bool:
     relative difference of at most 1.5e-8.
     """
     x = np.asarray(x, dtype=float).ravel()
-    x = x[~np.isnan(x)]
+    # a missing value differs from a number in all.equal(): a series with
+    # missing values is constant only if all values are missing
+    miss = np.isnan(x)
+    if miss.any():
+        return bool(miss.all())
     if x.size <= 1:
         return True
     out = x == x[0]

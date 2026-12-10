@@ -6,6 +6,22 @@ from numba   import njit
 from .optim  import optim, optimhess
 from .errors import PanelAutoError
 
+
+def _rlog(x: float) -> float:
+    """log() as in R: -Inf at 0, NaN for negative values."""
+    if x > 0:
+        return math.log(x)
+    return -math.inf if x == 0 else math.nan
+
+
+def _rdiv(a: float, b: float) -> float:
+    """a / b as in R: +-Inf for a nonzero a and b = 0, NaN for 0 / 0."""
+    if b != 0:
+        return a / b
+    if a == 0 or math.isnan(a):
+        return math.nan
+    return math.copysign(math.inf, a)
+
 # stats::arima() of R (src/library/stats/R/arima.R and src/arima.c): the
 # exact Gaussian likelihood by the Kalman filter of Gardner, Harvey and
 # Phillips (1980), the conditional sum of squares, the parameter transforms
@@ -756,7 +772,7 @@ def arima(x, order=(0, 0, 0), seasonal=(0, 0, 0), period: int = 1,
         phi, theta = trans_pars(par, arma, False)
         xx = x - _xr(par)
         res = arima_css(xx, arma, phi, theta, ncond)
-        return 0.5 * math.log(res)
+        return 0.5 * _rlog(res)
 
     base = {}
 
@@ -789,7 +805,7 @@ def arima(x, order=(0, 0, 0), seasonal=(0, 0, 0), period: int = 1,
         xx  = x - _xr(par)
         ssq, sumlog, nu = arima_like(xx, z, 0, False)
         s2  = ssq / nu
-        return 0.5 * (math.log(s2) + sumlog / nu)
+        return 0.5 * (_rlog(s2) + sumlog / nu)
 
     if method == "CSS":
         if no_optim:

@@ -32,7 +32,7 @@ Version 1.0.0 corresponds to the R package [rpanelauto](https://github.com/econc
 - [Limitations](#limitations)
 - [What's New in 1.0.0](#whats-new-in-100)
 - [Citing](#citing)
-- [Acknowledgements](#acknowledgements) · [Bibliography](#bibliography) · [License](#license)
+- [Acknowledgments](#acknowledgments) · [Bibliography](#bibliography) · [License](#license)
 
 ## Installation
 
@@ -915,7 +915,7 @@ See [CHANGELOG.md](https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md)
 
 Bolotov, I. (2026). *pypanelauto: Automatic ARIMA and Exponential Smoothing Estimation in Time Series and Multidimensional Panels*. Python package version 1.0.0. <https://github.com/econcz/pypanelauto>
 
-## Acknowledgements
+## Acknowledgments
 
 The port of the R sources (stats::arima, optim, forecast's auto.arima and ets) — code, tests and documentation — was prepared with the assistance of Claude (Anthropic), an AI assistant.
 

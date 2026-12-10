@@ -22,5 +22,7 @@ The first release: the Python implementation of `auto.arima()` and `ets()` of th
 ### Fixed
 
 - `ets()`: a perfect fit (sum of squared errors 0, criterion −Inf) is selected as in R, so a linear trend such as 1, …, 36 gets ETS(A,A,N) and forecasts 37, 38, …, not a level-only model.
+- `auto_arima()`: a constant or one-observation series no longer stops with a math domain error; as in R, it gets ARIMA(0,0,0) with loglik Inf and AIC, AICc and BIC −Inf. Two or three observations no longer divide by zero in the AICc or the residual variance; as in R, the result is Inf.
+- `auto_arima()`: as `forecast::Arima()` in R, a constant series, a constant difference and one observation get AICc and BIC −Inf (they were missing), the drift of a constant difference is shown ("ARIMA(0,1,0) with drift"), and a series with missing values is constant only if all values are missing, as `is.constant()` in R (so 2, 4, NaN, 8, … gets the search of R, not a perfect fit).
 - `panelauto()`: groups that print alike (e.g. `1` and `"1"`) are kept apart; the second gets the label suffix `#2` instead of overwriting the first.
 
