@@ -1,6 +1,6 @@
 [project]
 name = "pypanelauto"
-version = "1.0.0"
+version = "1.1.0"
 description = "Automatic ARIMA and Exponential Smoothing Estimation in Time Series and Multidimensional Panels (auto.arima and ets of R's forecast)"
 readme = "README.md"
 requires-python = ">=3.11"

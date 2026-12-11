@@ -7,7 +7,7 @@ import pytest
 import panelauto as pa
 
 # reference results of R 4.5.3 with forecast 9.0.2 (auto.arima(), ets()) and
-# rpanelauto 1.2.0 on the R datasets and three firms of the Grunfeld data
+# rpanelauto 1.1.0 on the R datasets and three firms of the Grunfeld data
 
 DATA = pathlib.Path(__file__).parent / "data"
 REF  = pd.read_csv(DATA / "ref.csv")
