@@ -272,3 +272,14 @@ def test_zero_innovations_in_the_likelihood_as_r():
     assert pa.arima_string(f) == "ARIMA(1,0,0)(0,1,0)[2] with drift"
     assert abs(f["aicc"] - (-15.7508166099)) < 1e-6
     assert abs(f["loglik"] - (-1.1245916950)) < 1e-6
+
+
+def test_bulk_search_keeps_the_period_as_r():
+    # with stepwise=False, a non-seasonal winner keeps the period of the
+    # series, as R (it was reset to 1)
+    ns = np.array([10.2, 9.8, 10.5, 9.9, 10.1, 9.7, 10.4, 10.0, 9.6, 10.3,
+                   9.9, 10.2, 9.8, 10.1, 10.4, 9.7, 10.0, 10.3, 9.9, 10.1])
+    for m in (4, 12):
+        f = pa.auto_arima(ns, m=m, stepwise=False)
+        assert list(f["arma"]) == [2, 0, 0, 0, m, 0, 0]
+        assert abs(f["aicc"] - (-0.4281819952)) < 1e-8

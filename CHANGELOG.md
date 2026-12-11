@@ -20,6 +20,9 @@ The first release: the Python implementation of `auto.arima()` and `ets()` of th
 - The Grunfeld investment data (ten firms, Stata's `webuse grunfeld`) in the test data, on which the README (Example 17) and the docstring of `panelauto()` reproduce the R-compatible examples of the help files of Stata's `xtarimau` and `xtetsu`.
 
 ### Fixed
+- With `stepwise=False`, a non-seasonal model of a seasonal series keeps the
+  period in `arma`, as R, so that `as_data_frame()` reports, e.g., period 4
+  (the bulk search reset it to 1).
 - The likelihood and the conditional sum of squares divide by the number of
   finite innovations as R does: when a trial step leaves none, 0/0 is NaN and
   the optimizer backtracks. It raised `ZeroDivisionError`, so that, e.g., on

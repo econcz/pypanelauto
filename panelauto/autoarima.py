@@ -374,7 +374,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
                                xreg_names, offset, allowdrift, allowmean,
                                method)
         bestfit.update(x=orig_x, m=m, ic_name=ic)
-        _finish(bestfit, x)
+        _finish(bestfit, x, freq)
         if trace:
             print(f"\n Best model: {arima_string(bestfit, padding=True)}\n")
         return bestfit
