@@ -490,6 +490,8 @@ def _arima_css(y, arma, phi, theta, ncond):
         if not math.isnan(tmp):
             nu  += 1
             ssq += tmp * tmp
+    if nu == 0:                       # 0/0 is NaN, as in R
+        return np.nan, resid
     return ssq / nu, resid
 
 
@@ -804,8 +806,8 @@ def arima(x, order=(0, 0, 0), seasonal=(0, 0, 0), period: int = 1,
             return np.finfo(float).max
         xx  = x - _xr(par)
         ssq, sumlog, nu = arima_like(xx, z, 0, False)
-        s2  = ssq / nu
-        return 0.5 * (_rlog(s2) + sumlog / nu)
+        s2  = _rdiv(ssq, nu)          # R's division: 0/0 is NaN
+        return 0.5 * (_rlog(s2) + _rdiv(sumlog, nu))
 
     if method == "CSS":
         if no_optim:
@@ -890,7 +892,7 @@ def arima(x, order=(0, 0, 0), seasonal=(0, 0, 0), period: int = 1,
         mod = make_arima(phi, theta, Delta, kappa)
         xx  = x - _xr(coef)
         ssq, sumlog, nu, resid = arima_like(xx, mod, 0, True)
-        sigma2 = ssq / n_used
+        sigma2 = _rdiv(ssq, n_used)
     value = 2 * n_used * res["value"] + n_used + n_used * math.log(2 * math.pi)
     aic   = value + 2 * int(mask.sum()) + 2 if method != "CSS" else np.nan
     nm = [f"ar{i + 1}" for i in range(arma[0])] +                             \

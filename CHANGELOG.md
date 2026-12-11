@@ -20,6 +20,11 @@ The first release: the Python implementation of `auto.arima()` and `ets()` of th
 - The Grunfeld investment data (ten firms, Stata's `webuse grunfeld`) in the test data, on which the README (Example 17) and the docstring of `panelauto()` reproduce the R-compatible examples of the help files of Stata's `xtarimau` and `xtetsu`.
 
 ### Fixed
+- The likelihood and the conditional sum of squares divide by the number of
+  finite innovations as R does: when a trial step leaves none, 0/0 is NaN and
+  the optimizer backtracks. It raised `ZeroDivisionError`, so that, e.g., on
+  `[66.9, 35.9, 67.7, 36.1, 69.1]` with `m=2` `auto_arima()` fell back to
+  ARIMA(0,0,0)(0,1,0)[2] instead of R's ARIMA(1,0,0)(0,1,0)[2] with drift.
 
 - `ets()`: a perfect fit (sum of squared errors 0, criterion −Inf) is selected as in R, so a linear trend such as 1, …, 36 gets ETS(A,A,N) and forecasts 37, 38, …, not a level-only model.
 - `auto_arima()`: a constant or one-observation series no longer stops with a math domain error; as in R, it gets ARIMA(0,0,0) with loglik Inf and AIC, AICc and BIC −Inf. Two or three observations no longer divide by zero in the AICc or the residual variance; as in R, the result is Inf.

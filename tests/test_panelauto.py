@@ -263,3 +263,12 @@ def test_seasonal_test_guards_as_r():
                                       gaps="fill"))
     assert r[["p", "d", "q", "P", "D", "Q", "period"]].iloc[0].tolist() == \
         [0, 0, 0, 0, 0, 0, 4]
+
+
+def test_zero_innovations_in_the_likelihood_as_r():
+    # a trial step with no finite innovation gives 0/0 = NaN, as in R, and
+    # the optimizer backtracks (it raised ZeroDivisionError)
+    f = pa.auto_arima(np.array([66.9, 35.9, 67.7, 36.1, 69.1]), m=2)
+    assert pa.arima_string(f) == "ARIMA(1,0,0)(0,1,0)[2] with drift"
+    assert abs(f["aicc"] - (-15.7508166099)) < 1e-6
+    assert abs(f["loglik"] - (-1.1245916950)) < 1e-6
