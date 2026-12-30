@@ -5,7 +5,7 @@ from numba   import njit
 from .optim  import nmmin
 from .errors import PanelAutoError
 
-# ets() of the R package forecast (9.0, R/ets.R, R/etsforecast.R and
+# ets() of the R package forecast (9.1.0, R/ets.R, R/etsforecast.R and
 # src/etscalc.c): the exponential smoothing state space models of Hyndman
 # et al. (2002, 2008), their initial states, Nelder-Mead estimation of the
 # likelihood, admissibility conditions, model selection and forecasts.
@@ -19,6 +19,7 @@ LETTERS_T = ("N", "A", "M")
 def _fcast(l, b, s, m, trend, season, phi, h):
     f       = np.empty(h)
     phistar = phi
+    phipow  = phi
     for i in range(h):
         if trend == 0:
             f[i] = l
@@ -39,7 +40,8 @@ def _fcast(l, b, s, m, trend, season, phi, h):
             if abs(phi - 1) < 1e-10:
                 phistar = phistar + 1
             else:
-                phistar = phistar + phi ** (i + 1)
+                phipow  = phipow * phi
+                phistar = phistar + phipow
     return f
 
 
@@ -249,8 +251,11 @@ def _admissible(alpha, beta, gamma, phi, m) -> bool:
                              alpha + bb - alpha * phi + gamma - 1],
                             np.full(m - 2, alpha + bb - alpha * phi),
                             [alpha + bb - phi, 1.0]))
-        roots = np.roots(P[::-1])
-        if roots.size and np.max(np.abs(roots)) > 1 + 1e-10:
+        try:
+            roots = np.roots(P[::-1])
+        except np.linalg.LinAlgError:
+            return False
+        if roots.size and not np.max(np.abs(roots)) <= 1 + 1e-10:
             return False
     return True
 
@@ -364,10 +369,11 @@ def _model(y, err, trend, season, damped, lower, upper, bounds, freq, nmse):
     return EtsFit(method=method, components=(LETTERS_E[err - 1],
                   LETTERS_T[trend], LETTERS_T[season], bool(damped)),
                   error=err, trend=trend, season=season, damped=bool(damped),
-                  m=m, par=par, alpha=alpha, beta=beta, gamma=gamma, phi=phi,
+                  m=freq, par=par, alpha=alpha, beta=beta, gamma=gamma, phi=phi,
                   initstate=init, states=states, lik=lik, loglik=-0.5 * lik,
                   aic=aic, bic=lik + math.log(ny) * npar,
-                  aicc=aic + 2 * npar * (npar + 1) / (ny - npar - 1),
+                  aicc=aic + (2 * npar * (npar + 1) / (ny - npar - 1)
+                              if ny != npar + 1 else math.inf),
                   mse=amse[0], amse=float(np.mean(amse)),
                   sigma2=float(np.sum(e ** 2)) / (ny - np_), residuals=e,
                   fitted=fits, nobs=ny, k=npar)
@@ -527,7 +533,7 @@ def _class1(h, last, trend, season, damped, m, sigma2, alpha, beta, gamma,
     if trend == 1:
         G[1] = beta
     if season == 1:
-        G[2] = gamma          # as R's class1(): gamma in the third state
+        G[p - m] = gamma      # the first seasonal state
     mu = np.empty(h)
     cj = np.zeros(max(h - 1, 1))
     Fj = np.eye(p)
@@ -555,14 +561,16 @@ def _class2(h, last, trend, season, damped, m, sigma2, alpha, beta, gamma,
 
 def _class3(h, last, trend, damped, m, sigma2, alpha, beta, gamma, phi):
     p  = len(last)
-    H1 = np.ones((1, 1 + (trend > 0)))
     H2 = np.concatenate((np.zeros(m - 1), [1.0])).reshape(1, -1)
     if trend == 0:
+        H1 = np.array([[1.0]])
         F1 = np.array([[1.0]])
         G1 = np.array([[alpha]])
     else:
-        F1 = np.array([[1.0, 1.0], [0.0, phi if damped else 1.0]])
-        G1 = np.array([[alpha, alpha], [beta, beta]])
+        ph = phi if damped else 1.0
+        H1 = np.array([[1.0, ph]])
+        F1 = np.array([[1.0, ph], [0.0, ph]])
+        G1 = np.array([[alpha], [beta]]) @ H1
     F2 = np.zeros((m, m))
     F2[0, m - 1] = 1.0
     F2[1:, :m - 1] = np.eye(m - 1)
@@ -591,7 +599,8 @@ def forecast_ets(fit: dict, h: int = 10, level=(80, 95)) -> dict:
     """
     forecast.ets(): point forecasts and analytical prediction intervals of
     the model classes 1-3 (Hyndman et al., 2008); a multiplicative trend
-    has point forecasts only.
+    and an additive error with a multiplicative season have point forecasts
+    only.
 
     Returns
     -------
@@ -600,13 +609,13 @@ def forecast_ets(fit: dict, h: int = 10, level=(80, 95)) -> dict:
     """
     last  = fit["states"][-1]
     trend, season, err = fit["trend"], fit["season"], fit["error"]
-    damped, m = fit["damped"], fit["m"]
+    damped, m = fit["damped"], fit["m"] if season else 1
     phi   = fit["phi"] if damped else 1.0
     beta  = fit["beta"] if fit["beta"] is not None else 0.0
     gamma = fit["gamma"] if fit["gamma"] is not None else 0.0
-    if trend == 2:
-        s = last[2:] if season else np.zeros(0)
-        mean = _fcast(last[0], last[1], s, m, trend, season, phi, h)
+    if trend == 2 or (err == 1 and season == 2):
+        s = last[1 + (trend > 0):] if season else np.zeros(0)
+        mean = _fcast(last[0], last[1] if trend else 0.0, s, m, trend, season, phi, h)
         var  = np.full(h, np.nan)
     elif err == 1:
         mean, var, _ = _class1(h, last, trend, season, damped, m,

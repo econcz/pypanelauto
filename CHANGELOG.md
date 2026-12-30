@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] – 2026-12-30
+
+Version 1.2.0 corresponds to the R package forecast 9.1.0 (version 1.1.0 to 9.0.x). The preparation was assisted by Claude (Anthropic), an AI assistant.
+
+### Changed
+
+- `auto_arima()`: if ARIMA(0,d,0)(0,D,0) without a constant is the best starting model, the stepwise search goes on without a constant, as `auto.arima()` since forecast 9.1.0. Another model can be selected, mostly for series that vary around 0 and for differenced series without a drift; e.g. LakeHuron gets ARIMA(2,1,1) instead of ARIMA(0,1,0).
+- `auto_arima()`: `x` of the fit is the series without its leading missing values, as in forecast 9.1.0; a constant series with leading missing values gets its value as the forecast (it was missing).
+- `forecast_ets()`: ETS(M,Ad,M) uses the damping parameter from the first step on, which changes the forecasts and intervals, as `forecast.ets()` of forecast 9.1.0.
+- `forecast_ets()`: in the intervals of ETS(A,N,A) and ETS(M,N,A) more than one season ahead, the seasonal smoothing enters at the right horizon.
+- `ets()` and `forecast_ets()`: a damped trend sums φ + φ² + … from the second step on (φ was counted twice). This changes the forecasts of damped multiplicative trends and `amse` of all damped models; the estimates and the selection are unchanged.
+- The reference values of the tests come from R 4.5.3 with forecast 9.1.0.
+
+### Fixed
+
+- `ets()`: series of 7 observations stopped with a division by zero in the AICc of the largest model.
+- `forecast_ets()`: models with an additive error and a multiplicative season (`restrict=False`) keep the season in the forecasts, which have no intervals, as in Stata (R simulates them); the season was left out.
+- `ets()`: `m` is the period of the data also for models without a season, as `$m` in R (it was 1); the estimates are unchanged.
+- `auto_arima()`: with `truncate` and the approximation, all models are fitted to the last `truncate` observations, as in R (only the offset of the criteria was). For models with a drift, the forecasts continue the truncated series; `forecast()` in R counts the time of the drift from the full series there, so its forecasts differ.
+
 ## [1.1.0] – 2026-12-11
 
 The first release: the Python implementation of `auto.arima()` and `ets()` of the R package forecast (9.0) and of `panelauto()` of the R package rpanelauto (1.1.0). The preparation of version 1.1.0 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant.

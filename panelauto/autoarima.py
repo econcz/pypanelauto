@@ -7,7 +7,7 @@ from .arima    import arima, arima_string, kalman_forecast, ArimaFit, _lm, _rlog
 from .unitroot import is_constant, ndiffs, nsdiffs
 from .errors   import PanelAutoError
 
-# auto.arima() of the R package forecast (9.0, R/newarima2.R and R/arima.R):
+# auto.arima() of the R package forecast (9.1.0, R/newarima2.R and R/arima.R):
 # the Hyndman-Khandakar (2008) algorithm with its default arguments.
 
 
@@ -211,7 +211,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
     method : str, optional
         Fitting method of all models ("CSS-ML", "ML" or "CSS").
     truncate : int, optional
-        Use only the last `truncate` observations for the offset.
+        With the approximation, use only the last `truncate` observations.
     xreg : ndarray, optional
         Regressors (regression with ARIMA errors).
     xreg_names : list of str, optional
@@ -227,19 +227,19 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
     if ic not in ("aicc", "aic", "bic"):
         raise PanelAutoError("ic must be 'aicc', 'aic' or 'bic'")
     x      = np.asarray(y, dtype=float).ravel().copy()
-    orig_x = x.copy()
     missing = np.isnan(x)
     if missing.all():
         raise PanelAutoError("All data are missing")
     first  = int(np.nonzero(~missing)[0][0])
     last   = int(np.nonzero(~missing)[0][-1])
     serieslength = int(np.sum(~missing[first:last + 1]))
-    x = x[first:]
     if xreg is not None:
-        xreg = np.asarray(xreg, dtype=float).reshape(len(orig_x), -1)[first:]
+        xreg = np.asarray(xreg, dtype=float).reshape(len(x), -1)[first:]
         if xreg_names is None:
             xreg_names = ["xreg"] if xreg.shape[1] == 1 else                  \
                          [f"xreg{i + 1}" for i in range(xreg.shape[1])]
+    x      = x[first:]
+    orig_x = x.copy()                  # without the leading missing values
     if approximation is None:
         approximation = len(x) > 150 or m > 12
     freq = 1 if m < 1 else int(round(m))          # R's frequency(x)
@@ -350,13 +350,14 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
             max_q = min(max_q, m - 1)
     # constant offset of the AIC of CSS fits (white noise model)
     if approximation:
-        xo = x
+        # as R: all models are then fitted to the truncated series
         if truncate is not None and len(x) > truncate:
-            xo = x[-truncate:]
+            x = x[-truncate:]
+            if xreg is not None:
+                xreg = xreg[-truncate:]
         try:
-            fit = arima(xo, (0, d, 0), (0, D, 0) if D > 0 else (0, 0, 0),
-                        m if D > 0 else 1, xreg=xreg if xreg is None else
-                        xreg[-len(xo):], xreg_names=xreg_names)
+            fit = arima(x, (0, d, 0), (0, D, 0) if D > 0 else (0, 0, 0),
+                        m if D > 0 else 1, xreg=xreg, xreg_names=xreg_names)
             offset = -2 * fit["loglik"] - serieslength * math.log(
                 fit["sigma2"])
         except Exception:
@@ -419,9 +420,10 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
         fit = fitm(0, 0, 0, 0, False)
         results.append((0, d, 0, 0, D, 0, False, fit["ic"]))
         if fit["ic"] < bestfit["ic"]:
-            # as R: the search keeps `constant`, the best fit has none
+            # as R since forecast 9.1.0: the search goes on without a constant
             bestfit = fit
             p = q = P = Q = 0
+            constant = False
         k += 1
     # the neighbors in the order of auto.arima(): (dp, dq, dP, dQ)
     moves = [(0, 0, -1, 0), (0, 0, 0, -1), (0, 0, 1, 0), (0, 0, 0, 1),

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import panelauto as pa
 
-# reference results of R 4.5.3 with forecast 9.0.2 (auto.arima(), ets()) and
+# reference results of R 4.5.3 with forecast 9.1.0 (auto.arima(), ets()) and
 # rpanelauto 1.1.0 on the R datasets and three firms of the Grunfeld data
 
 DATA = pathlib.Path(__file__).parent / "data"
@@ -47,8 +47,65 @@ def test_arima_fixed_orders_as_r():
 
 def test_forecasts_as_r():
     fc = pa.forecast_ets(pa.ets(series("air"), m=12), 3)
-    assert math.isclose(fc["mean"][2], 496.63004678, rel_tol=1e-6)
-    assert math.isclose(fc["upper"][2, 1], 551.68873897, rel_tol=1e-6)
+    assert math.isclose(fc["mean"][2], 496.52295252, rel_tol=1e-6)
+    assert math.isclose(fc["upper"][2, 1], 551.54920344, rel_tol=1e-6)
+
+
+def test_changes_of_forecast_9_1_0():
+    # the search goes on without a constant after the null model without one
+    fit = pa.auto_arima(series("lake"))
+    assert pa.arima_string(fit) == "ARIMA(2,1,1)"
+    assert math.isclose(fit.aicc, 213.50605182, rel_tol=1e-7)
+    np.testing.assert_allclose(pa.forecast_arima(fit, 2)["mean"],
+                               [579.59855374, 579.22705085], rtol=1e-6)
+    # leading missing values: the drift is aligned with the fitted series
+    y = np.array([np.nan] * 3 + [21.5, 23.1, 24.2, 24.9, 27.3, 28.1, 30.6,
+                 31.2, 33.4, 34.1, 35.9, 38.2, 38.8, 40.9, 42.0, 44.4, 45.1])
+    fit = pa.auto_arima(y)
+    np.testing.assert_allclose(pa.forecast_arima(fit, 3)["mean"],
+                               [47.20084271, 48.22984970, 50.07895719],
+                               rtol=1e-5)
+    assert len(fit.x) == 17
+    # a constant series with leading missing values
+    fit = pa.auto_arima(np.array([np.nan] * 2 + [5.0] * 20))
+    assert pa.forecast_arima(fit, 2)["mean"].tolist() == [5.0, 5.0]
+    # the intervals of ETS(M,N,A) more than one season ahead
+    fc = pa.forecast_ets(pa.ets(series("jj"), m=4, model="MNA"), 5)
+    np.testing.assert_allclose(fc["lower"][:, 1], [5.83202663, 5.29518864,
+                               5.79508821, 4.16279843, 2.28005411], rtol=1e-4)
+    # a damped multiplicative trend
+    fc = pa.forecast_ets(pa.ets(series("austres"), model="MMN", damped=True),
+                         4)
+    np.testing.assert_allclose(fc["mean"], [17702.72203982, 17743.21165103,
+                               17782.98131653, 17822.04207076], rtol=1e-6)
+
+
+def test_ets_short_series_and_point_forecasts():
+    # seven observations: the AICc of the largest model divides by zero
+    fit = pa.ets(np.array([17.2, 18.9, 16.4, 19.3, 17.8, 18.1, 17.4]))
+    assert fit.method == "ETS(A,N,N)"
+    assert math.isclose(fit.aicc, 26.53634657, rel_tol=1e-7)
+    # ets(UKgas, "ANM" and "AAM", damped = FALSE, restrict = FALSE):
+    # forecast(PI = FALSE)
+    for model, mean in (("ANM", [1217.878569, 629.251540, 344.329380,
+                                 783.658857, 1217.878569]),
+                        ("AAM", [1249.135765, 650.798717, 361.796215,
+                                 856.441161, 1342.569539])):
+        fit = pa.ets(series("ukgas"), m=4, model=model, damped=False,
+                     restrict=False)
+        fc  = pa.forecast_ets(fit, 5)
+        np.testing.assert_allclose(fc["mean"], mean, rtol=1e-6)
+        assert np.isnan(fc["lower"]).all()
+    # the period is reported without a season, too
+    assert pa.ets(series("ukgas"), m=4, model="MAN").m == 4
+
+
+def test_truncate_fits_the_last_observations():
+    # auto.arima(lynx, approximation = TRUE, truncate = 60)
+    fit = pa.auto_arima(series("lynx"), approximation=True, truncate=60)
+    assert pa.arima_string(fit) == "ARIMA(2,0,2) with non-zero mean"
+    assert math.isclose(fit.aicc, 997.28153291, rel_tol=1e-6)
+    assert len(fit.residuals) == 60 and len(fit.x) == 114
 
 
 def test_panel_as_rpanelauto():
@@ -196,7 +253,7 @@ SE = [160.1, 129.7, 84.8, 120.1, 160.1, 124.9, 84.8, 116.9, 169.7, 140.9,
 
 
 def test_missing_values_in_seasonal_tests_as_r():
-    # na.interp() and the robust STL of R (forecast 9.0.2)
+    # na.interp() and the robust STL of R (forecast 9.1.0)
     from panelauto.unitroot import na_interp, _stl
     x = np.array(SE); x[[0, 19]] = np.nan
     assert np.allclose(na_interp(x, 4)[[0, 19]],
