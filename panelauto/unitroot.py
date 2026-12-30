@@ -392,6 +392,41 @@ def _stl(y, m: int, robust: bool = False):
     return season, trend, rw
 
 
+def _rmean(x) -> float:
+    """
+    R's mean() without the missing values: the sum in two passes, so that the
+    mean of equal values is exact.
+    """
+    x = np.asarray(x, dtype=float)
+    x = x[~np.isnan(x)]
+    if x.size == 0:
+        return math.nan
+    s = math.fsum(x) / x.size if np.isfinite(x).all() else float(np.mean(x))
+    return s + math.fsum(x - s) / x.size if math.isfinite(s) else s
+
+
+def _lm_predict(X, y, ok):
+    """
+    The predictions of R's lm(y ~ X) for all rows, estimated on the rows
+    `ok`: a column that depends on the columns before it (tolerance 1e-7) is
+    left out, as in R's QR decomposition, e.g. if a season is never observed.
+    """
+    Z    = X[ok]
+    Q    = np.zeros((Z.shape[0], 0))
+    keep = []
+    for j in range(Z.shape[1]):
+        v  = Z[:, j].copy()
+        nv = np.sqrt(v @ v)
+        for _ in range(2):
+            v -= Q @ (Q.T @ v)
+        nr = np.sqrt(v @ v)
+        if nr > 0 and nr >= 1e-7 * nv:
+            Q = np.column_stack((Q, v / nr))
+            keep.append(j)
+    beta = np.linalg.lstsq(Z[:, keep], y[ok], rcond=None)[0]
+    return X[:, keep] @ beta
+
+
 def na_interp(x, m: int = 1) -> np.ndarray:
     """
     forecast's na.interp(): linear interpolation of missing values for
@@ -416,8 +451,7 @@ def na_interp(x, m: int = 1) -> np.ndarray:
     linear = m <= 1 or int((~missg).sum()) <= 2 * m
     if linear:
         return np.interp(tt, idx, x[~missg])
-    # lm(x ~ fourier(x, K) + poly(tt, degree)); the predictions do not
-    # depend on the basis of the polynomial
+    # lm(x ~ fourier(x, K) + poly(tt, degree))
     K    = min(m // 2, 5)
     cols = [np.ones(n)]
     for k in range(1, K + 1):
@@ -427,11 +461,10 @@ def na_interp(x, m: int = 1) -> np.ndarray:
         cols.append(np.cos(2 * np.pi * p * tt))
     deg = min(max(n // 10, 1), 6)
     z   = (tt - tt.mean()) / tt.std()
-    for d in range(1, deg + 1):
-        cols.append(z ** d)
-    X     = np.column_stack(cols)
-    beta  = np.linalg.lstsq(X[~missg], x[~missg], rcond=None)[0]
-    x[missg] = (X @ beta)[missg]
+    # poly(): orthogonal polynomials
+    poly = np.linalg.qr(np.vander(z, deg + 1, increasing=True))[0][:, 1:]
+    X    = np.column_stack(cols + [poly])
+    x[missg] = _lm_predict(X, x, ~missg)[missg]
     season, _, _ = _stl(x, m, robust=True)
     sa    = x - season
     sa    = np.interp(tt, idx, sa[~missg])

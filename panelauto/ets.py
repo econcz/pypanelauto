@@ -1,9 +1,10 @@
 import math
 import numpy       as np
 import scipy.stats as stats
-from numba   import njit
-from .optim  import nmmin
-from .errors import PanelAutoError
+from numba     import njit
+from .optim    import lbfgsb, nmmin
+from .unitroot import is_constant, na_interp
+from .errors   import PanelAutoError
 
 # ets() of the R package forecast (9.1.0, R/ets.R, R/etsforecast.R and
 # src/etscalc.c): the exponential smoothing state space models of Hyndman
@@ -15,7 +16,7 @@ LETTERS_E = ("A", "M")
 LETTERS_T = ("N", "A", "M")
 
 
-@njit(cache=True)
+@njit(cache=True, error_model="numpy")
 def _fcast(l, b, s, m, trend, season, phi, h):
     f       = np.empty(h)
     phistar = phi
@@ -45,7 +46,7 @@ def _fcast(l, b, s, m, trend, season, phi, h):
     return f
 
 
-@njit(cache=True)
+@njit(cache=True, error_model="numpy")
 def _etscalc(y, m, x0, err, trend, season, alpha, beta, gamma, phi, nmse):
     # etscalc(): the likelihood n log(sum e^2) (+ 2 sum log|f|), the errors,
     # fitted values, states and the multistep mean squared errors
@@ -77,7 +78,7 @@ def _etscalc(y, m, x0, err, trend, season, alpha, beta, gamma, phi, nmse):
         for j in range(nmse):
             if i + j < n:
                 denom[j] += 1
-                tmp       = y[i + j] - f[j]
+                tmp       = 0.0 if math.isnan(y[i + j]) else y[i + j] - f[j]
                 amse[j]   = (amse[j] * (denom[j] - 1) + tmp * tmp) / denom[j]
         if trend == 0:
             q    = oldl
@@ -91,7 +92,10 @@ def _etscalc(y, m, x0, err, trend, season, alpha, beta, gamma, phi, nmse):
         else:
             phib = oldb ** phi
             q    = oldl * phib
-        if season == 0:
+        miss = math.isnan(y[i])
+        if miss:
+            pp = q
+        elif season == 0:
             pp = y[i]
         elif season == 1:
             pp = y[i] - olds[m - 1]
@@ -105,7 +109,9 @@ def _etscalc(y, m, x0, err, trend, season, alpha, beta, gamma, phi, nmse):
                 r = 1e10 if abs(oldl) < 1e-10 else l / oldl
             b = phib + (beta / alpha) * (r - phib)
         if season > 0:
-            if season == 1:
+            if miss:
+                t = olds[m - 1]
+            elif season == 1:
                 t = y[i] - q
             else:
                 t = 1e10 if abs(q) < 1e-10 else y[i] / q
@@ -119,7 +125,8 @@ def _etscalc(y, m, x0, err, trend, season, alpha, beta, gamma, phi, nmse):
             k = 2
         for j in range(len(s)):
             states[i + 1, k + j] = s[j]
-        lik  += e[i] * e[i]
+        if not miss:
+            lik += e[i] * e[i]
         lik2 += math.log(abs(f[0]))
     lik = n * math.log(lik)
     if err == 2:
@@ -151,6 +158,7 @@ def _initstate(y: np.ndarray, trend: int, season: int, m: int) -> np.ndarray:
     # initstate(): the initial level, growth and seasonal states
     n = len(y)
     if season:
+        y = na_interp(y, m)
         if n < 4:
             raise PanelAutoError("not enough data for a seasonal model")
         if n < 3 * m:
@@ -175,11 +183,17 @@ def _initstate(y: np.ndarray, trend: int, season: int, m: int) -> np.ndarray:
         seas = np.zeros(0)
         ysa  = y
     maxn = min(max(10, 2 * m), len(ysa))
+    # a window with enough observations after leading missing values
+    have = np.nonzero(~np.isnan(ysa))[0]
+    need = 1 if trend == 0 else 2
+    if have.size < need:
+        raise PanelAutoError("not enough non-missing observations", code=2001)
+    have = have[have < max(maxn, have[need - 1] + 1)]
+    y0   = ysa[have]
     if trend == 0:
-        return np.concatenate(([ysa[:maxn].mean()], seas))
-    t = np.arange(1, maxn + 1, dtype=float)
-    X = np.column_stack((np.ones(maxn), t))
-    c = np.linalg.solve(X.T @ X, X.T @ ysa[:maxn])
+        return np.concatenate(([y0.mean()], seas))
+    X = np.column_stack((np.ones(have.size), have + 1.0))
+    c = np.linalg.solve(X.T @ X, X.T @ y0)
     a, sl = c[0], c[1]
     if trend == 1:
         l0, b0 = a, sl
@@ -195,8 +209,8 @@ def _initstate(y: np.ndarray, trend: int, season: int, m: int) -> np.ndarray:
         if abs(b0) > 1e10:
             b0 = math.copysign(1e10, b0)
         if l0 < 1e-8 or b0 < 1e-8:
-            l0 = max(ysa[0], 0.001)
-            b0 = max(ysa[1] / ysa[0], 0.001)
+            l0 = max(y0[0], 0.001)
+            b0 = max(y0[1] / y0[0], 0.001)
     return np.concatenate(([l0, b0], seas))
 
 
@@ -329,7 +343,10 @@ def _model(y, err, trend, season, damped, lower, upper, bounds, freq, nmse):
     m      = freq if season else 1
     ny     = len(y)
     par    = _initparam(trend, season, damped, lower, upper, m, bounds)
-    init   = _initstate(y, trend, season, m)
+    try:
+        init = _initstate(y, trend, season, m)
+    except (PanelAutoError, ValueError, np.linalg.LinAlgError):
+        return None
     nstate = len(init)
     par    = np.concatenate((par, init))
     np_    = len(par)
@@ -375,11 +392,144 @@ def _model(y, err, trend, season, damped, lower, upper, bounds, freq, nmse):
                   aicc=aic + (2 * npar * (npar + 1) / (ny - npar - 1)
                               if ny != npar + 1 else math.inf),
                   mse=amse[0], amse=float(np.mean(amse)),
-                  sigma2=float(np.sum(e ** 2)) / (ny - np_), residuals=e,
+                  sigma2=float(np.nansum(e ** 2)) / (ny - np_), residuals=e,
                   fitted=fits, nobs=ny, k=npar)
 
 
-def ets(y, m: int = 1, model: str = "ZZZ", damped: bool | None = None,
+def _zzhw(x, alpha, beta, gamma, seasonal, m, expo, l0, b0, s0):
+    # zzhw(): the Holt-Winters recursions with the starting values l0, b0, s0
+    n      = len(x)
+    level  = np.empty(n + 1)
+    trend  = np.empty(n + 1)
+    season = np.empty(n + max(m, 1))
+    fits   = np.empty(n)
+    level[0], trend[0] = l0, b0
+    season[:m] = s0
+    with np.errstate(all="ignore"):
+        for i in range(n):
+            l, b, s = level[i], trend[i], season[i]
+            if math.isnan(s):
+                s = 0.0 if seasonal == 1 else 1.0
+            q  = l * b if expo else l + b
+            if seasonal == 1:
+                fits[i] = q + s
+                la = sa = x[i] - fits[i]
+            else:
+                fits[i] = q * s
+                la = x[i] / np.float64(s) - q
+                sa = x[i] / np.float64(q) - s
+            if math.isnan(x[i]):
+                la = sa = 0.0
+            level[i + 1]  = q + alpha * la
+            trend[i + 1]  = beta * (np.float64(level[i + 1]) / l if expo else
+                                    level[i + 1] - l)                         \
+                            + (1 - beta) * b
+            season[i + m] = s + gamma * sa if gamma else s
+    res = x - fits
+    return float(np.nansum(res ** 2)), fits, res, level, trend, season
+
+
+def _holtwinters(x, m, freq, trend, season, alpha=None):
+    """
+    HoltWintersZZ(): simple exponential smoothing (trend 0) or the methods of
+    Holt (1 additive, 2 multiplicative trend) and Holt-Winters (season 1 or
+    2), with simple starting values and the smoothing parameters that
+    minimize the sum of squared errors. ets() of R uses it for constant and
+    for very short series.
+    """
+    n = len(x)
+    if season == 2 and (np.isnan(x).any() or x.min() <= 0):
+        raise PanelAutoError("data must be positive")
+    full = na_interp(x, freq)
+    b0   = 0.0
+    if not season:
+        m, l0, s0 = 1, full[0], np.ones(1)
+        if trend:
+            if n < 2:
+                raise PanelAutoError("not enough observations", code=2001)
+            b0 = full[1] / full[0] if trend == 2 else full[1] - full[0]
+    else:
+        if n < 2 * m:
+            raise PanelAutoError("not enough observations", code=2001)
+        l0 = full[:m].mean()
+        b0 = (full[m:2 * m].mean() - l0) / m
+        s0 = full[:m] - l0 if season == 1 else full[:m] / l0
+    free = [alpha is None, trend > 0, season > 0]
+    base = [0.0 if alpha is None else alpha, 0.0, 0.0]
+
+    def run(p):
+        q, k = list(base), 0
+        for i in range(3):
+            if free[i]:
+                q[i] = float(p[k])
+                k   += 1
+        return q, _zzhw(x, *q, season, m, trend == 2, l0, b0, s0)
+
+    par = np.zeros(0)
+    if any(free):
+        a     = 0.2 / m if alpha is None else alpha
+        start = [a, 0.1 * a, 0.05 * (1 - a)]
+        start = [v for v, use in zip(start, free) if use]
+        try:
+            par, _, conv = lbfgsb(start, lambda p: run(p)[1][0],
+                                  np.zeros(len(start)), np.ones(len(start)))
+        except (FloatingPointError, ZeroDivisionError, ValueError):
+            raise PanelAutoError("optimization failure") from None
+        if 0 < conv <= 50:
+            raise PanelAutoError("optimization failure")
+    (al, be, ga), (sse, fits, res, level, tr, se) = run(par)
+    states = [level] + ([tr] if trend else [])
+    if season:
+        states += [se[m - 1 - i:m - 1 - i + n + 1] for i in range(m)]
+    states = np.column_stack(states)
+    err    = 2 if season == 2 or trend == 2 else 1
+    par    = [al] + [be] * (trend > 0) + [ga] * (season > 0)
+    with np.errstate(all="ignore"):
+        sig2 = float(np.nanmean((res / fits if err == 2 else res) ** 2))
+    method = f"ETS({LETTERS_E[err - 1]},{LETTERS_T[trend]},{LETTERS_T[season]})"
+    nan    = math.nan
+    return EtsFit(method=method, components=(LETTERS_E[err - 1],
+                  LETTERS_T[trend], LETTERS_T[season], False),
+                  error=err, trend=trend, season=season, damped=False, m=m,
+                  par=np.concatenate((par, states[0])), alpha=al,
+                  beta=be if trend else None, gamma=ga if season else None,
+                  phi=None, initstate=states[0].copy(), states=states, lik=nan,
+                  loglik=nan, aic=nan, bic=nan, aicc=nan, mse=nan, amse=nan,
+                  sse=sse, sigma2=sig2, residuals=res, fitted=fits, nobs=n,
+                  k=len(par) + states.shape[1] + 1, holtwinters=True)
+
+
+def _short(y, m, freq, ts, ss):
+    # ets(): the methods of Holt-Winters, Holt or simple exponential smoothing
+    # for a series too short for the likelihood
+    trend = 2 if ts == "M" else 1
+    if ss in "AM":
+        try:
+            return _holtwinters(y, m, freq, trend, 1 if ss == "A" else 2)
+        except (PanelAutoError, ValueError):
+            pass
+    if ts in "AM":
+        try:
+            return _holtwinters(y, m, freq, trend, 0)
+        except (PanelAutoError, ValueError):
+            pass
+    fit1 = fit2 = None
+    if not (ts == "N" and ss == "N"):
+        try:
+            fit1 = _holtwinters(y, m, freq, trend, 0)
+        except (PanelAutoError, ValueError):
+            pass
+    try:
+        fit2 = _holtwinters(y, m, freq, 0, 0)
+    except (PanelAutoError, ValueError):
+        pass
+    if fit2 is None:
+        raise PanelAutoError("not enough observations", code=2001)
+    return fit1 if fit1 is not None and fit1["sigma2"] < fit2["sigma2"]       \
+        else fit2
+
+
+def ets(y, m: int = 1, model: str | None = None, damped: bool | None = None,
         additive_only: bool = False, allow_multiplicative_trend: bool = False,
         restrict: bool = True, ic: str = "aicc", bounds: str = "both",
         lower=(1e-4, 1e-4, 1e-4, 0.8), upper=(0.9999, 0.9999, 0.9999, 0.98),
@@ -392,12 +542,16 @@ def ets(y, m: int = 1, model: str = "ZZZ", damped: bool | None = None,
     Parameters
     ----------
     y : array_like
-        The time series (no missing values).
+        The time series; missing values (NaN) are filtered over, as in R.
+        A very short series is estimated by the methods of Holt-Winters,
+        Holt or simple exponential smoothing, without a likelihood
+        (`holtwinters` is True, and the criteria are NaN).
     m : int
         The seasonal period (R's frequency()).
-    model : str
+    model : str, optional
         Three letters: error (A, M, Z), trend (N, A, M, Z), season (N, A, M,
-        Z); Z chooses.
+        Z); Z chooses. By default "ZZZ", but a constant series gets simple
+        exponential smoothing with alpha = 0.99999, as in R.
     damped : bool, optional
         Damped trends only (True), none (False) or both (None).
     additive_only, allow_multiplicative_trend, restrict : bool
@@ -416,9 +570,14 @@ def ets(y, m: int = 1, model: str = "ZZZ", damped: bool | None = None,
     EtsFit
     """
     y = np.asarray(y, dtype=float).ravel()
-    if np.isnan(y).any():
-        raise PanelAutoError("missing values in the series")
-    model = model.upper()
+    if y.size == 0 or np.isnan(y).all():
+        raise PanelAutoError("no observations", code=2000)
+    if model is None and is_constant(y):
+        fit = _holtwinters(y, 1, max(1, int(m)), 0, 0, alpha=0.99999)
+        fit.update(method="Simple exponential smoothing", models=[], ic=ic,
+                   x=y)
+        return fit
+    model = "ZZZ" if model is None else model.upper()
     if len(model) != 3 or model[0] not in "AMZ" or model[1] not in "NAMZ"    \
        or model[2] not in "NAMZ":
         raise PanelAutoError("model must be three letters: error A, M or Z; "
@@ -450,18 +609,18 @@ def ets(y, m: int = 1, model: str = "ZZZ", damped: bool | None = None,
            (es == "M" and ts == "M" and ss == "A") or                         \
            (additive_only and (es == "M" or ts == "M" or ss == "M")):
             raise PanelAutoError("Forbidden model combination")
-    pos = y.min() > 0
+    pos = np.nanmin(y) > 0
     if not pos and es == "M":
         raise PanelAutoError("Inappropriate model for data with negative or "
                              "zero values")
     if damped is True and ts == "N":
         raise PanelAutoError("Forbidden model combination")
-    if y.max() == y.min():
-        raise PanelAutoError("the series is constant")
     npars = 2 + 2 * (ts in "AM") + m * (ss in "AM") +                         \
             (int(damped) if damped is not None else 0)
-    if n <= npars + 4:
-        raise PanelAutoError("not enough observations", code=2001)
+    if np.count_nonzero(~np.isnan(y)) <= npars + 4:
+        fit = _short(y, m, max(1, int(m)), ts, ss)
+        fit.update(models=[], ic=ic, x=y)
+        return fit
     E = (1, 2) if es == "Z" else ((1,) if es == "A" else (2,))
     T = ((0, 1, 2) if allow_multiplicative_trend else (0, 1)) if ts == "Z"   \
         else ((0,) if ts == "N" else ((1,) if ts == "A" else (2,)))
@@ -552,11 +711,11 @@ def _class2(h, last, trend, season, damped, m, sigma2, alpha, beta, gamma,
     mu, _, cj = _class1(h, last, trend, season, damped, m, sigma2, alpha,
                         beta, gamma, phi)
     theta = np.zeros(h)
-    theta[0] = mu[0] ** 2
+    theta[0] = mu[0] * mu[0]
     for j in range(1, h):
-        theta[j] = mu[j] ** 2 + sigma2 * sum(cj[k] ** 2 * theta[j - k - 1]
-                                             for k in range(j))
-    return mu, (1 + sigma2) * theta - mu ** 2
+        theta[j] = mu[j] * mu[j] + sigma2 * sum(
+            cj[k] ** 2 * theta[j - k - 1] for k in range(j))
+    return mu, (1 + sigma2) * theta - mu * mu
 
 
 def _class3(h, last, trend, damped, m, sigma2, alpha, beta, gamma, phi):
@@ -628,6 +787,8 @@ def forecast_ets(fit: dict, h: int = 10, level=(80, 95)) -> dict:
                             fit["alpha"], beta, gamma, phi)
     level = np.atleast_1d(np.asarray(level, dtype=float))
     z     = stats.norm.ppf(0.5 + level / 200)
+    # a variance of 0 can be slightly negative by rounding (NaN is kept)
+    var   = np.maximum(var, 0.0)
     sd    = np.sqrt(var)
     return dict(mean=mean, var=var, level=level,
                 lower=mean[:, None] - np.outer(sd, z),

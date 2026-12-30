@@ -13,6 +13,7 @@ Version 1.2.0 corresponds to the R package forecast 9.1.0 (version 1.1.0 to 9.0.
 - `forecast_ets()`: ETS(M,Ad,M) uses the damping parameter from the first step on, which changes the forecasts and intervals, as `forecast.ets()` of forecast 9.1.0.
 - `forecast_ets()`: in the intervals of ETS(A,N,A) and ETS(M,N,A) more than one season ahead, the seasonal smoothing enters at the right horizon.
 - `ets()` and `forecast_ets()`: a damped trend sums φ + φ² + … from the second step on (φ was counted twice). This changes the forecasts of damped multiplicative trends and `amse` of all damped models; the estimates and the selection are unchanged.
+- `ets()`: missing values are filtered over, a constant series gets simple exponential smoothing with α = 0.99999, and a very short series the model of `HoltWinters()` (without a likelihood; `holtwinters` is `True`), as in R; they raised an error. `model` is `None` by default, which means `"ZZZ"` except for a constant series.
 - The reference values of the tests come from R 4.5.3 with forecast 9.1.0.
 
 ### Fixed

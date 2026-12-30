@@ -724,7 +724,7 @@ forecast_ets(fit, h=10, level=(80, 95)) -> dict
 ### Exponential Smoothing: `ets()`
 
 ```python
-ets(y, m=1, model="ZZZ", damped=None, additive_only=False,
+ets(y, m=1, model=None, damped=None, additive_only=False,
     allow_multiplicative_trend=False, restrict=True, ic="aicc",
     bounds="both", lower=(1e-4, 1e-4, 1e-4, 0.8),
     upper=(0.9999, 0.9999, 0.9999, 0.98), nmse=3) -> EtsFit
@@ -734,12 +734,12 @@ Finds the best exponential smoothing state space model, as `ets()` of the R pack
 
 **Parameters:**
 `y` : *array_like*<br>
-the time series, without missing values.
+the time series; missing values as NaN.
 
 `m` : *int*, default = *1*<br>
 the seasonal period; seasonal models need 2 ≤ m ≤ 24 and n > m.
 
-`model` : *str*, default = *"ZZZ"*<br>
+`model` : *str* or *None*, default = *None* (*"ZZZ"*, but simple exponential smoothing for a constant series)<br>
 three letters of the error (A, M, Z), the trend (N, A, M, Z) and the season (N, A, M, Z); Z lets the function choose.
 
 `damped` : *bool* or *None*, default = *None*<br>
@@ -874,8 +874,8 @@ The BFGS (`vmmin`) and Nelder–Mead (`nmmin`) minimizers of R with numerical gr
 | *xreg is rank deficient* | the regressors (with an intercept) are collinear. |
 | *non-stationary AR part from CSS* | raised by `arima()` with `method="CSS-ML"`; inside `auto_arima()` the model is rejected. Use `method="ML"` for a single fit. |
 | *system is computationally singular* | the Hessian is singular; the model is over-parameterized. |
-| *not enough observations* (`ets()`) | n ≤ number of parameters + 4; R falls back to `HoltWinters()`, pypanelauto does not. |
-| *Nonseasonal data*, *Frequency too high*, *Forbidden model combination*, *Inappropriate model for data with negative or zero values*, *the series is constant* | invalid `model` for the data in `ets()`. |
+| *not enough observations* (`ets()`) | the series is too short even for the fallback to `HoltWinters()`; restrict `model`. |
+| *Nonseasonal data*, *Frequency too high*, *Forbidden model combination*, *Inappropriate model for data with negative or zero values* | invalid `model` for the data in `ets()`. |
 | *Each combination of dimension variables must identify a unique observation.* | duplicate keys in `panelauto()`. |
 | *… fall in the same period or between periods, so gaps = 'fill' cannot place them on a grid.* | the time values are not on a grid of `time_step`. |
 | *The models were dropped (keep_models = False).* | `panelauto_forecast()` needs the models. |
@@ -891,15 +891,16 @@ The BFGS (`vmmin`) and Nelder–Mead (`nmmin`) minimizers of R with numerical gr
 | `stats::arima()` with fixed orders | log likelihood and coefficients identical |
 | `rpanelauto::panelauto()` 1.1.0 (Grunfeld) | `as.data.frame()`, heterogeneity, forecasts and backcasts identical |
 | Stata `arimaauto, r`, `etsauto`, `xtarimau, r`, `xtetsu` | the same models in 105 annual, quarterly and monthly series; the criteria agree within 10⁻⁷ and the forecasts within 10⁻⁵ (relative) |
-| PanelAuto.jl 1.2.0 | identical results |
+| PanelAuto.jl 1.2.0 | the same results except for rounding |
 
 These results are asserted by the test suite (`pytest tests`). For comparison, the Python packages statsforecast 2.1.1 (`AutoARIMA`, `AutoETS`) and pmdarima 2.1.1 (`auto_arima`) selected the R model for 7, 4 and 3 of the 11 series.
 
 ## Limitations
 
 - Only the default tests of `auto.arima()` are implemented (KPSS for d, the seasonal strength for D); the ADF, PP, OCSB, HEGY and Canova–Hansen tests, Box–Cox transformations (`lambda`) and parallel search are not.
-- `ets()`: series with missing values, too few observations (n ≤ #parameters + 4; R falls back to `HoltWinters()`) and constant series raise an error; fixed smoothing parameters and optimization criteria other than the likelihood are not available; models with a multiplicative trend, or with an additive error and a multiplicative season, have point forecasts only.
-- `ets()` without a trend but with a season: the admissibility test of R's `ets()` compares a root that is exactly 1 with 1 + 10⁻¹⁰ but computes it to about 10⁻¹⁰ only, so that R rejects some admissible parameters near the lower bounds of α and γ by rounding. The port computes the roots more precisely, and its Nelder–Mead path can then end at another point. In a test of 138 seasonal series, the AICc differed in 12 (by less than 0.5%, in 10 of them in favor of the port), the forecasts by less than 0.2%, and one selected model.
+- `ets()`: a very short series (n ≤ #parameters + 4) and a constant series get the model of `HoltWinters()`, as in R; it has no likelihood, so its criteria are `NaN` and `fit.holtwinters` is `True`. If a seasonal model is given for less than two periods, R returns a model without values, and the port falls back to a model without a season. Fixed smoothing parameters and optimization criteria other than the likelihood are not available; models with a multiplicative trend, or with an additive error and a multiplicative season, have point forecasts only.
+- `auto_arima()` in seasonal models of incomplete series: R's optimizer may stop on rounding errors, and a candidate is then rejected. In a test of 109 short, constant and incomplete series, R selected another model in one; it also changed its own selection there when the data were multiplied by 1 + 10⁻¹³.
+- `ets()` without a trend but with a season: the admissibility test of R's `ets()` compares a root that is exactly 1 with 1 + 10⁻¹⁰ but computes it to about 10⁻¹⁰ only, so that R rejects some admissible parameters near the lower bounds of α and γ by rounding. The port computes the roots more precisely, and its Nelder–Mead path can then end at another point. In a test of 138 seasonal series, the AICc differed in 12 (by less than 0.5%, in 10 of them in favor of the port), the forecasts by less than 0.2%, and one selected model. With many missing values at the start, the likelihood of a model with multiplicative errors can grow without limit, and the selected model then depends on rounding, in R too.
 - `panelauto()` estimates the panels sequentially (R's `parallel_panels` is not available; `progress=True` reports the groups) and measures time in the units of the time dimension (R's `ts` uses decimal years for calendar data); the time of a forecast is the last time plus multiples of the step, also with gaps (rpanelauto 1.1.0 counts from the first observation then).
 
 ## What's New in 1.2.0
@@ -910,6 +911,7 @@ Version 1.2.0 follows forecast 9.1.0:
 - `forecast_ets()`: corrected forecasts and intervals of ETS(M,Ad,M) and of damped multiplicative trends, and corrected intervals of ETS(A,N,A) and ETS(M,N,A) more than one season ahead.
 - `truncate` applies to all models of the search, as in R.
 - `ets()` reports the period of the data in `m` also for models without a season, as R.
+- `ets()` accepts missing values, constant series and very short series and gives the models of R.
 
 Version 1.1.0 was the first release:
 

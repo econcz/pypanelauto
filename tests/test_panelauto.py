@@ -340,3 +340,57 @@ def test_bulk_search_keeps_the_period_as_r():
         f = pa.auto_arima(ns, m=m, stepwise=False)
         assert list(f["arma"]) == [2, 0, 0, 0, m, 0, 0]
         assert abs(f["aicc"] - (-0.4281819952)) < 1e-8
+
+
+INC = pd.read_csv(DATA / "incomplete.csv", dtype={"model": str})
+
+
+@pytest.mark.parametrize("row", INC.to_dict("records"), ids=INC["id"].tolist())
+def test_missing_constant_and_short_series_as_r(row):
+    # auto.arima() and ets() of forecast 9.1.0, six steps, 95% intervals
+    y = np.array(row["y"].split(), dtype=float)
+    m = int(row["m"])
+    if row["cmd"] == "ets":
+        mod = row["model"] if isinstance(row["model"], str) else None
+        fit = pa.ets(y, m=m, model=mod)
+        fc  = pa.forecast_ets(fit, 6, 95)
+        assert fit["method"] == row["best"]
+    else:
+        x   = (np.array(row["x"].split(), dtype=float)
+               if isinstance(row["x"], str) else None)
+        fit = pa.auto_arima(y, m=m, xreg=None if x is None else x[:len(y)])
+        fc  = pa.forecast_arima(fit, 6, 95,
+                                xreg=None if x is None else x[len(y):])
+        a   = fit["arma"]
+        assert ",".join(str(a[i]) for i in (0, 5, 1, 2, 6, 3)) == row["best"]
+    if math.isnan(row["aicc"]):
+        assert not math.isfinite(fit["aicc"])
+    else:
+        assert math.isclose(fit["aicc"], row["aicc"], rel_tol=1e-6)
+    mean, up = np.ravel(fc["mean"]), np.ravel(fc["upper"])
+    np.testing.assert_allclose(mean[[0, 5]], [row["f1"], row["f6"]],
+                               rtol=2e-5)
+    np.testing.assert_allclose(up[[0, 5]], [row["u1"], row["u6"]], rtol=2e-5)
+
+
+def test_exact_seasonal_series_has_intervals():
+    # variances of 0 must not become negative by rounding
+    y = np.array([50 + 10 * np.sin(2 * np.pi * t / 4) for t in range(1, 33)])
+    y[[6, 14]] = np.nan
+    fit = pa.ets(y, m=4, model="MNA")
+    fc  = pa.forecast_ets(fit, 8, 95)
+    assert np.isfinite(fc["lower"]).all() and np.isfinite(fc["upper"]).all()
+
+
+def test_mean_of_equal_values_is_exact():
+    # as R's mean(): the residuals of a constant series are exactly 0
+    fit = pa.auto_arima(np.full(30, 1e-6), m=1)
+    assert fit["sigma2"] == 0 and fit["aicc"] == -math.inf
+
+
+def test_exact_long_seasonal_series_has_no_model():
+    # the offset of the approximation is NaN: auto.arima() stops, too
+    y = np.tile([1.0, 4.0, 2.0, 8.0], 60)
+    y[[8, 19]] = np.nan
+    with pytest.raises(pa.PanelAutoError):
+        pa.auto_arima(y, m=4)

@@ -4,7 +4,7 @@ import numpy        as np
 import scipy.stats  as stats
 from .arima    import arima, arima_string, kalman_forecast, ArimaFit, _lm, _rlog, _rdiv, \
                       _polyroot, _diff
-from .unitroot import is_constant, ndiffs, nsdiffs
+from .unitroot import is_constant, ndiffs, nsdiffs, _rmean
 from .errors   import PanelAutoError
 
 # auto.arima() of the R package forecast (9.1.0, R/newarima2.R and R/arima.R):
@@ -245,7 +245,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
     freq = 1 if m < 1 else int(round(m))          # R's frequency(x)
     if is_constant(x):
         if allowmean:
-            fit = arima(x, (0, 0, 0), fixed=np.array([np.nanmean(x)]))
+            fit = arima(x, (0, 0, 0), fixed=np.array([_rmean(x)]))
         else:
             fit = arima(x, (0, 0, 0), include_mean=False)
         _arima_criteria(fit)
@@ -313,7 +313,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
             if D > 0 and d == 0:
                 fit = arima(x, (0, d, 0), (0, D, 0), m, xreg=np.arange(
                     1, len(x) + 1, dtype=float).reshape(-1, 1),
-                    fixed=np.array([np.nanmean(dx / m)]),
+                    fixed=np.array([_rmean(dx / m)]),
                     xreg_names=["drift"], method=method or "CSS-ML")
             elif D > 0 and d > 0:
                 fit = arima(x, (0, d, 0), (0, D, 0), m,
@@ -324,7 +324,7 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
                 fit = arima(x, (0, d, 0), xreg=np.arange(
                     1, len(x) + 1, dtype=float).reshape(-1, 1)
                     if d == 1 else None,
-                    fixed=np.array([np.nanmean(dx)]),
+                    fixed=np.array([_rmean(dx)]),
                     xreg_names=["drift"] if d == 1 else None,
                     method=method or "CSS-ML")
             else:
@@ -358,8 +358,8 @@ def auto_arima(y, m: int = 1, d: int | None = None, D: int | None = None,
         try:
             fit = arima(x, (0, d, 0), (0, D, 0) if D > 0 else (0, 0, 0),
                         m if D > 0 else 1, xreg=xreg, xreg_names=xreg_names)
-            offset = -2 * fit["loglik"] - serieslength * math.log(
-                fit["sigma2"])
+            offset = -2 * fit["loglik"] - serieslength * _rlog(
+                fit["sigma2"])        # NaN for an exact fit, as in R
         except Exception:
             offset = 0.0
     else:

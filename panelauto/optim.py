@@ -321,6 +321,273 @@ def optimhess(par: np.ndarray, fn, parscale: np.ndarray | None = None,
     return ans
 
 
+def _dcstep(stx, fx, dx, sty, fy, dy, stp, fp, dp, brackt, lo, hi):
+    # the safeguarded step of More and Thuente (1994)
+    sgnd  = dp * math.copysign(1.0, dx)
+    def cubic(fa, da, xa, clip=False):
+        th = 3 * (fa - fp) / (stp - xa) + da + dp
+        s  = max(abs(th), abs(da), abs(dp))
+        g2 = (th / s) ** 2 - (da / s) * (dp / s)
+        return th, s * math.sqrt(max(0.0, g2) if clip else g2)
+    if fp > fx:
+        th, g = cubic(fx, dx, stx)
+        g     = -g if stp < stx else g
+        r     = (g - dx + th) / (g - dx + g + dp)
+        stpc  = stx + r * (stp - stx)
+        stpq  = stx + dx / ((fx - fp) / (stp - stx) + dx) / 2 * (stp - stx)
+        stpf  = stpc if abs(stpc - stx) < abs(stpq - stx) else                \
+                stpc + (stpq - stpc) / 2
+        brackt = True
+    elif sgnd < 0:
+        th, g = cubic(fx, dx, stx)
+        g     = -g if stp > stx else g
+        r     = (g - dp + th) / (g - dp + g + dx)
+        stpc  = stp + r * (stx - stp)
+        stpq  = stp + dp / (dp - dx) * (stx - stp)
+        stpf  = stpc if abs(stpc - stp) > abs(stpq - stp) else stpq
+        brackt = True
+    elif abs(dp) < abs(dx):
+        th, g = cubic(fx, dx, stx, True)
+        g     = -g if stp > stx else g
+        r     = (g - dp + th) / (g + (dx - dp) + g)
+        if r < 0 and g != 0:
+            stpc = stp + r * (stx - stp)
+        else:
+            stpc = hi if stp > stx else lo
+        stpq  = stp + dp / (dp - dx) * (stx - stp)
+        if brackt:
+            stpf = stpc if abs(stpc - stp) < abs(stpq - stp) else stpq
+            lim  = stp + 0.66 * (sty - stp)
+            stpf = min(lim, stpf) if stp > stx else max(lim, stpf)
+        else:
+            stpf = stpc if abs(stpc - stp) > abs(stpq - stp) else stpq
+            stpf = max(lo, min(hi, stpf))
+    elif brackt:
+        th, g = cubic(fy, dy, sty)
+        g     = -g if stp > sty else g
+        r     = (g - dp + th) / (g - dp + g + dy)
+        stpf  = stp + r * (sty - stp)
+    else:
+        stpf  = hi if stp > stx else lo
+    if fp > fx:
+        sty, fy, dy = stp, fp, dp
+    else:
+        if sgnd < 0:
+            sty, fy, dy = stx, fx, dx
+        stx, fx, dx = stp, fp, dp
+    return stx, fx, dx, sty, fy, dy, stpf, brackt
+
+
+def lbfgsb(b, fn, lower, upper, maxit: int = 100, factr: float = 1e7,
+           ndeps: float = 1e-3):
+    """
+    optim(method = "L-BFGS-B") of R with finite bounds and numerical
+    derivatives, for a few parameters: the algorithm of Byrd, Lu, Nocedal and
+    Zhu (1995, version of 1996) with the matrix B in dense form, the
+    generalized Cauchy point, the subspace minimization and the line search
+    of More and Thuente (1994).
+
+    Returns
+    -------
+    par, value, convergence (0; 1: maxit reached; 52: abnormal end)
+    """
+    lower, upper = np.asarray(lower, float), np.asarray(upper, float)
+    x   = np.clip(np.asarray(b, dtype=float), lower, upper)
+    n   = x.size
+    eps = np.finfo(float).eps
+
+    def value(p):
+        f = float(fn(p.copy()))
+        if not math.isfinite(f):
+            raise FloatingPointError("L-BFGS-B needs finite values of 'fn'")
+        return f
+
+    def grad(p):
+        g = np.empty(n)
+        for i in range(n):
+            q    = p.copy()
+            up   = dn = ndeps
+            q[i] = p[i] + ndeps
+            if q[i] > upper[i]:
+                q[i] = upper[i]
+                up   = q[i] - p[i]
+            v1   = float(fn(q.copy()))
+            q[i] = p[i] - ndeps
+            if q[i] < lower[i]:
+                q[i] = lower[i]
+                dn   = p[i] - q[i]
+            v2   = float(fn(q.copy()))
+            g[i] = (v1 - v2) / (up + dn)
+            if not math.isfinite(g[i]):
+                raise FloatingPointError("non-finite finite-difference value")
+        return g
+
+    def pgnorm(p, g):
+        return max(abs(max(p[i] - upper[i], g[i]) if g[i] < 0 else
+                       min(p[i] - lower[i], g[i])) for i in range(n))
+
+    def bmat(pairs):
+        # B from theta I and the last (at most five) pairs (s, y)
+        if not pairs:
+            return np.eye(n)
+        s, v = pairs[-1]
+        B    = np.eye(n) * ((v @ v) / (s @ v))
+        for s, v in pairs:
+            Bs = B @ s
+            B  = B - np.outer(Bs, Bs) / (s @ Bs) + np.outer(v, v) / (s @ v)
+        return B
+
+    f = value(x)
+    g = grad(x)
+    if pgnorm(x, g) <= 0:
+        return x, f, 0
+    pairs, it = [], 0
+    while True:
+        # the generalized Cauchy point
+        B     = bmat(pairs)
+        d     = -g
+        d[((x <= lower) & (d <= 0)) | ((x >= upper) & (d >= 0))] = 0.0
+        free  = d != 0
+        z     = x.copy()
+        brk   = sorted(((upper[i] - x[i]) / d[i] if d[i] > 0 else
+                        (lower[i] - x[i]) / d[i], i)
+                       for i in range(n) if d[i] != 0)
+        f1    = -(d @ d)
+        f2    = d @ B @ d
+        f2o   = f2
+        told  = 0.0
+        done  = not brk
+        dtm   = 0.0 if done else -f1 / f2
+        for k, (tj, i) in enumerate(brk):
+            dt = tj - told
+            if dtm < dt:
+                break
+            z       = z + dt * d
+            z[i]    = upper[i] if d[i] > 0 else lower[i]
+            d[i]    = 0.0
+            free[i] = False
+            told    = tj
+            if k == len(brk) - 1:
+                done = True
+                break
+            f1  = g @ d + (z - x) @ B @ d
+            f2  = max(eps * f2o, d @ B @ d)
+            dtm = -f1 / f2
+        if not done:
+            z = z + max(dtm, 0.0) * d
+        # a variable with a zero gradient stays free
+        free |= (g == 0) & (x > lower) & (x < upper)
+        # the subspace minimization, cut at the first bound
+        if free.any() and pairs:
+            r  = -(g + B @ (z - x))[free]
+            try:
+                np.linalg.cholesky(B[np.ix_(free, free)])
+                dz = np.linalg.solve(B[np.ix_(free, free)], r)
+            except np.linalg.LinAlgError:
+                pairs = []
+                continue
+            idx, a, ibd = np.nonzero(free)[0], 1.0, -1
+            for j, i in enumerate(idx):
+                if dz[j] == 0:
+                    continue
+                room = (lower[i] if dz[j] < 0 else upper[i]) - z[i]
+                if room == 0:
+                    t = 0.0
+                elif abs(dz[j] * a) > abs(room):
+                    t = room / dz[j]
+                else:
+                    t = a
+                if t < a:
+                    a, ibd = t, j
+            for j, i in enumerate(idx):
+                if j == ibd:
+                    z[i] = upper[i] if dz[j] > 0 else lower[i]
+                else:
+                    z[i] = z[i] + a * dz[j]
+        # the line search
+        d    = z - x
+        smax = 1.0
+        if it > 0:
+            smax = 1e10
+            for i in range(n):
+                if d[i] == 0:
+                    continue
+                room = (lower[i] if d[i] < 0 else upper[i]) - x[i]
+                if room == 0:
+                    smax = 0.0
+                elif abs(d[i] * smax) > abs(room):
+                    smax = room / d[i]
+        x0, g0, f0 = x.copy(), g.copy(), f
+        gd0  = g @ d
+        stp  = 1.0
+        ok   = gd0 < 0 and stp <= smax
+        gd   = gd0
+        if ok:
+            brackt, stage = False, 1
+            gtest  = 1e-3 * gd0
+            width  = smax
+            width1 = 2 * width
+            stx = sty = 0.0
+            fx = fy = f0
+            gx = gy = gd0
+            smin, stop = 0.0, stp + 4 * stp
+            nfun = 0
+            while True:
+                nfun += 1
+                if nfun - 1 >= 20:
+                    ok = False
+                    break
+                x  = z.copy() if stp == 1 else stp * d + x0
+                f  = value(x)
+                g  = grad(x)
+                gd = g @ d
+                ftest = f0 + stp * gtest
+                if stage == 1 and f <= ftest and gd >= 0:
+                    stage = 2
+                if (brackt and (stp <= smin or stp >= stop)) or               \
+                   (brackt and stop - smin <= 0.1 * stop) or                  \
+                   (stp == smax and f <= ftest and gd <= gtest) or            \
+                   (stp == 0 and (f > ftest or gd >= gtest)) or               \
+                   (f <= ftest and abs(gd) <= 0.9 * -gd0):
+                    break
+                sh = gtest if stage == 1 and f <= fx and f > ftest else 0.0
+                stx0, sty0, stp0 = stx, sty, stp
+                stx, fx, gx, sty, fy, gy, stp, brackt = _dcstep(
+                    stx, fx - stx0 * sh, gx - sh, sty, fy - sty0 * sh,
+                    gy - sh, stp0, f - stp0 * sh, gd - sh, brackt, smin, stop)
+                fx, gx = fx + stx * sh, gx + sh
+                fy, gy = fy + sty * sh, gy + sh
+                if brackt:
+                    if abs(sty - stx) >= 0.66 * width1:
+                        stp = stx + 0.5 * (sty - stx)
+                    width1 = width
+                    width  = abs(sty - stx)
+                    smin, stop = min(stx, sty), max(stx, sty)
+                else:
+                    smin = stp + 1.1 * (stp - stx)
+                    stop = stp + 4 * (stp - stx)
+                stp = min(max(stp, 0.0), smax)
+                if brackt and (stp <= smin or stp >= stop or
+                               stop - smin <= 0.1 * stop):
+                    stp = stx
+        if not ok:
+            x, g, f = x0, g0, f0
+            if not pairs:
+                return x, f, 52
+            pairs = []
+            continue
+        it += 1
+        if it > maxit:
+            return x, f, 1
+        if pgnorm(x, g) <= 0 or f0 - f <= factr * eps * max(abs(f0), abs(f),
+                                                            1.0):
+            return x, f, 0
+        s, v = stp * d, g - g0
+        dr   = (gd - gd0) * stp
+        if dr > eps * -gd0 * stp:
+            pairs = (pairs + [(s, v)])[-5:]
+
+
 def optim(par, fn, method: str = "BFGS", hessian: bool = False,
           maxit: int | None = None, parscale=None, ndeps=None,
           reltol: float = math.sqrt(DBL_EPS),
