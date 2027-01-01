@@ -2,7 +2,7 @@
 
 **pypanelauto** brings the automatic time-series estimators of the R package [forecast](https://cran.r-project.org/package=forecast) to Python and applies them to every series of a multidimensional panel. `auto_arima()` is the Hyndman–Khandakar (2008) algorithm of `auto.arima()`, and `ets()` selects the best exponential smoothing state space model ETS(E,T,S) of Hyndman et al. (2002, 2008), as `ets()` does. Both are ported line by line from R, together with the routines they rest on: R's `stats::arima()` (the Kalman-filter likelihood of Gardner, Harvey and Phillips, 1980, and the conditional sum of squares), the BFGS and Nelder–Mead minimizers of R's `optim()`, the KPSS test and the STL decomposition. The selected models, criteria and forecasts are therefore those of R, not merely similar ones (see [Correspondence with R and Stata](#correspondence-with-r-and-stata)). `panelauto()` estimates every series of a panel and collects one table of the selected models, the dispersion of their orders or components across the panels, and forecasts or backcasts of all series. All calculations use numpy.float64 precision.
 
-**Version of the R package forecast.** Version 1.2.0 corresponds to `auto.arima()` and `ets()` of forecast 9.1.0 (CRAN, December 10, 2026); version 1.1.0 corresponded to forecast 9.0.x. It also corresponds to [rpanelauto](https://github.com/econcz/rpanelauto) 1.1.0 used with it, to the Julia package [PanelAuto.jl](https://github.com/econcz/PanelAuto.jl) 1.2.0, and to the Stata commands `arimaauto` (option `r`), `etsauto`, [`xtarimau`](https://github.com/econcz/stata-xtarimau) and [`xtetsu`](https://github.com/econcz/stata-xtetsu). To reverse time series and estimate models on the reversed data, see [pypanelrev](https://github.com/econcz/pypanelrev) (R: [rpanelrev](https://github.com/econcz/rpanelrev), Julia: [PanelRev.jl](https://github.com/econcz/PanelRev.jl), Stata: [`xtrevu`](https://github.com/econcz/stata-xtrevu)). Changes between versions are listed in [CHANGELOG.md](https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md).
+**Version of the R package forecast.** Version 1.2.0 corresponds to `auto.arima()` and `ets()` of forecast 9.1.0 (CRAN, December 10, 2026); version 1.1.0 corresponded to forecast 9.0.x. It also corresponds to [rpanelauto](https://github.com/econcz/rpanelauto) used with it, to the Julia package [PanelAuto.jl](https://github.com/econcz/PanelAuto.jl), and to the Stata commands `arimaauto` (option `r`), `etsauto`, [`xtarimau`](https://github.com/econcz/stata-xtarimau) and [`xtetsu`](https://github.com/econcz/stata-xtetsu). To reverse time series and estimate models on the reversed data, see [pypanelrev](https://github.com/econcz/pypanelrev) (R: [rpanelrev](https://github.com/econcz/rpanelrev), Julia: [PanelRev.jl](https://github.com/econcz/PanelRev.jl), Stata: [`xtrevu`](https://github.com/econcz/stata-xtrevu)). Changes between versions are listed in [CHANGELOG.md](https://github.com/econcz/pypanelauto/blob/main/CHANGELOG.md).
 
 ## Contents
 
@@ -38,6 +38,12 @@
 
 ```bash
 pip install pypanelauto
+```
+
+or, from the conda channel `ilyabolotov`,
+
+```bash
+conda install -c ilyabolotov -c conda-forge pypanelauto
 ```
 
 The package requires Python ≥ 3.11, NumPy, SciPy, pandas and Numba (the Kalman filter, the initial covariance and the STL smoother are compiled; the first call of a session therefore takes a few seconds longer).
@@ -901,7 +907,7 @@ These results are asserted by the test suite (`pytest tests`). For comparison, t
 - `ets()`: a very short series (n ≤ #parameters + 4) and a constant series get the model of `HoltWinters()`, as in R; it has no likelihood, so its criteria are `NaN` and `fit.holtwinters` is `True`. If a seasonal model is given for less than two periods, R returns a model without values, and the port falls back to a model without a season. Fixed smoothing parameters and optimization criteria other than the likelihood are not available; models with a multiplicative trend, or with an additive error and a multiplicative season, have point forecasts only.
 - `auto_arima()` in seasonal models of incomplete series: R's optimizer may stop on rounding errors, and a candidate is then rejected. In a test of 109 short, constant and incomplete series, R selected another model in one; it also changed its own selection there when the data were multiplied by 1 + 10⁻¹³.
 - `ets()` without a trend but with a season: the admissibility test of R's `ets()` compares a root that is exactly 1 with 1 + 10⁻¹⁰ but computes it to about 10⁻¹⁰ only, so that R rejects some admissible parameters near the lower bounds of α and γ by rounding. The port computes the roots more precisely, and its Nelder–Mead path can then end at another point. In a test of 138 seasonal series, the AICc differed in 12 (by less than 0.5%, in 10 of them in favor of the port), the forecasts by less than 0.2%, and one selected model. With many missing values at the start, the likelihood of a model with multiplicative errors can grow without limit, and the selected model then depends on rounding, in R too.
-- `panelauto()` estimates the panels sequentially (R's `parallel_panels` is not available; `progress=True` reports the groups) and measures time in the units of the time dimension (R's `ts` uses decimal years for calendar data); the time of a forecast is the last time plus multiples of the step, also with gaps (rpanelauto 1.1.0 counts from the first observation then).
+- `panelauto()` estimates the panels sequentially (R's `parallel_panels` is not available; `progress=True` reports the groups) and measures time in the units of the time dimension (R's `ts` uses decimal years for calendar data); the time of a forecast is the last time plus multiples of the step, also with gaps (rpanelauto before version 1.1.2 counts from the first observation then).
 
 ## What's New in 1.2.0
 
@@ -943,4 +949,3 @@ The port of the R sources (stats::arima, optim, forecast's auto.arima and ets) �
 ## License
 
 MIT © Ilya Bolotov. See [LICENSE](LICENSE).
-* an extra line to even the total number
